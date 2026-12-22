@@ -7,7 +7,7 @@ the files that they change. What a program does beyond its arguments, homebound 
 import re
 
 from . import core
-from .parts import Field, Mystery, Refuse, fill, in_folder, options, options_first, unknown_option
+from .parts import Field, Mystery, Refuse, fill, in_folder, options, options_first, unknown_option, with_arguments
 from .values import HIDDEN
 from .wrappers import take_options
 
@@ -86,12 +86,12 @@ class Programs:
             if re.search(r"\s", arg.source if isinstance(arg, Mystery) else arg.text):
                 self.command_text(arg, state)
 
-    def command_text(self, body, state, login=False):
-        """Text that another shell runs."""
+    def command_text(self, body, state, login=False, given=()):
+        """Text that another shell runs, with what it is given as $0, $1 and so on."""
         if isinstance(body, Mystery):
             self.hidden(body.source)
             return
-        inner = state.copy(values={name: None for name in state.values}, functions={})
+        inner = with_arguments(state.copy(values={name: None for name in state.values}, functions={}), given)
         if login:
             inner.folders = None
         self.apart(lambda: self.nested(body.text, inner), inner)

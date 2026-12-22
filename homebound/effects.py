@@ -11,8 +11,8 @@ import os
 import re
 
 from . import core
-from .find import ACTIONS, File, Tests, files_below
-from .parts import NUMBER, Field, Mystery, Refuse, fill, in_folder, options, pattern
+from .find import ACTIONS, File, Tests, file_at, files_below
+from .parts import NUMBER, Field, Mystery, Refuse, fill, in_folder, options, pattern, with_arguments
 from .programs import Programs, has
 from .syntax import CannotRead, Pipe, Simple, Sub, Text, Unknown, Var, read
 from .values import Values, numbers
@@ -20,6 +20,10 @@ from .wrappers import plain_name, unwrap
 
 MOST = 256  # ways a command can go before homebound stops counting
 DELETES = re.compile(r"(?:^|[^\w.-])(?:rm|rmdir|unlink|shred|truncate|mv|dd)\s|\s-delete\b")
+# The same for all that may change a file. Used for the few commands that homebound cannot read at all.
+CHANGES = re.compile(r"(?:^|[^\w.-])(?:%s)\s|>(?!&|\s*/dev/)" % "|".join(
+    "cp ln install touch mkdir tee sed chmod chown chgrp rsync scp tar unzip zip gzip gunzip git curl wget patch perl xargs "
+    "find sort split npx eval sh bash zsh".split()))
 DESTROYS = ("delete", "move", "destroy", "empty")  # doing this to all of a folder is too much, even inside the project
 SAFE_DEVICES = re.compile(r"/dev/(null|zero|stdout|stderr|tty|fd/\d+)$")
 
@@ -134,9 +138,9 @@ class Shell(Programs, Values):
         try:
             script = read(command)
         except (CannotRead, RecursionError) as error:
-            if DELETES.search(command):
-                raise Refuse("homebound cannot read this command (%s), and it seems to delete, move or overwrite "
-                             "files. Split it into simpler commands." % error)
+            if DELETES.search(command) or CHANGES.search(command):
+                raise Refuse("homebound cannot read this command (%s), and it seems to change files. Split it into "
+                             "simpler commands." % error)
             return
         self.apart(lambda: self.script(script, self.start), self.start)
 
@@ -144,11 +148,11 @@ class Shell(Programs, Values):
         """Raises Refuse if a file at this path may not be changed."""
         self.change(Field(text), self.start, core.FOLLOW, verb)
 
-    def hidden(self, source):
+    def hidden(self, source, signs=DELETES):
         """Looks at shell text that is not followed any further."""
-        if DELETES.search(source) or self.risky & set(re.findall(r"\w+", source)):
-            raise Refuse("`%s` seems to delete, move or overwrite files in a way homebound cannot follow. "
-                         "Run that part as a plain command." % shorten(source))
+        if DELETES.search(source) or signs.search(source) or self.risky & set(re.findall(r"\w+", source)):
+            raise Refuse("`%s` seems to change files in a way homebound cannot follow. Run that part as a plain command."
+                         % shorten(source))
 
     def apart(self, run, state):
         """Follows what runs in a shell of its own. What it learns stays there, and its traps run when it ends."""
@@ -210,8 +214,13 @@ class Shell(Programs, Values):
         return self.script(node.scripts[0], state)
 
     def do_sum(self, node, state):
+        self.within_sum(node.name)
         new = self.summed(node.name, state)
         return new, new
+
+    def within_sum(self, text):
+        if "$(" in text or "`" in text:
+            self.hidden(text)
 
     @staticmethod
     def summed(text, state):
@@ -289,6 +298,9 @@ class Shell(Programs, Values):
                 values = None
         if values is not None and not values:
             return state, state
+
+        if not node.name.isidentifier():
+            self.within_sum(node.name)
 
         def once(state):
             if not node.name.isidentifier():  # for ((i = 0; i < 9; i++))
@@ -438,12 +450,13 @@ class Shell(Programs, Values):
         name, args = "source" if args[0].text == "." else args[0].text, args[1:]
         if name in state.functions:
             body = state.functions[name]
-            inner = state.copy()
+            inner = with_arguments(state.copy(), [Field(name)] + args)
             del inner.functions[name]  # a function that calls itself is followed once
             good, bad = self.script(body, inner)
             for end in (good, bad):
                 if end is not None:
                     end.functions[name] = body
+                    end.values.update({digit: state.values.get(digit) for digit in "0123456789"})
             return join(good, bad, state), join(good, bad, state)
         action = getattr(self, "run_" + plain_name(name).replace("-", "_"), None)
         if action is None:
@@ -571,6 +584,16 @@ class Shell(Programs, Values):
         new = self.summed(" ; ".join(arg.text for arg in args if isinstance(arg, Field)), state)
         return new, new
 
+    def run_set(self, args, state):
+        given = args[args.index(Field("--")) + 1 :] if Field("--") in args else None
+        if given is not None:
+            new = with_arguments(state.copy(), [Mystery("$0")] + given)
+            return new, new
+
+    def run_shift(self, args, state):
+        new = with_arguments(state.copy(), [])
+        return new, new
+
     def run_eval(self, args, state):
         text = " ".join(a.source if isinstance(a, Mystery) else a.text for a in args)
         if any(isinstance(a, Mystery) for a in args):
@@ -598,7 +621,7 @@ class Shell(Programs, Values):
                 args = args[1:]
         if runs_text:
             for body in args[:1]:
-                self.command_text(body, state)
+                self.command_text(body, state, given=args[1:])
         elif args and isinstance(args[0], Mystery):
             self.hidden(args[0].source)  # `bash <(...)`
         elif not args or args[0].text in ("-", "/dev/stdin"):
@@ -618,7 +641,7 @@ class Shell(Programs, Values):
         try:
             script = read(text)
         except CannotRead:
-            self.hidden(text)
+            self.hidden(text, CHANGES)
             return state.copy(folders=None), state
         return self.script(script, state)
 
@@ -807,6 +830,7 @@ class Shell(Programs, Values):
                 for spot in self.now(to, state):
                     self.through_links(one, spot, state)
             return
+        self.overlay(source, to, state)
         count = 0
         for folder in self.folders(source.text, state):
             try:
@@ -851,10 +875,29 @@ class Shell(Programs, Values):
             self.change(to, state, core.FOLLOW, "replace")
         else:
             self.change_some(to, "*", state, "write to", whole=False)
-        if has(found, "-a", "-l", "--archive", "--links") and any(
-                not isinstance(source, Mystery) and ":" not in source.text.split("/")[0] and self.may_be_link(source, state)
-                for source in rest[:-1]):
-            self.made.update(self.spots(to, state))
+        left_out = [value.text.strip("/") for name, value in found if name == "--exclude" and isinstance(value, Field)]
+        for source in rest[:-1]:
+            if isinstance(source, Mystery) or ":" in source.text.split("/")[0]:
+                continue
+            name = source.text.rsplit("/", 1)[-1]
+            if name in ("", ".", ".."):
+                self.overlay(source, to, state, left_out)
+            else:
+                self.change(in_folder(to, source.part(len(source.text) - len(name))), state, core.STAY, "write to")
+            if has(found, "-a", "-l", "--archive", "--links") and self.may_be_link(source, state):
+                self.made.update(self.spots(to, state))
+
+    def overlay(self, source, to, state, left_out=()):
+        """`cp -r a/. b` also writes to what is guarded in b, if a has the same."""
+        for one in self.now(source, state):
+            for top in self.spots(one, state):
+                for spot in self.now(to, state):
+                    for place in self.spots(spot, state):
+                        for guarded in self.policy.guarded:
+                            rest = guarded[len(place) :]
+                            if core.inside(folded(place), folded(guarded)) and not set(rest) & set(left_out) and (
+                                    os.path.lexists(show(top + rest))):
+                                self.policy.ask(guarded, "write to")
 
     def run_find(self, args, state):
         starts, rest, options_given = [], list(args), ""
@@ -891,11 +934,26 @@ class Shell(Programs, Values):
             end = next((i for i in range(place + 1, len(names)) if names[i] in (";", "+")), len(names))
             inner = state
             if name in ("-execdir", "-okdir") and all(isinstance(start, Field) for start in starts):
-                spots = {show(spot) for start in starts for one in self.now(start, state) for spot in self.spots(one, state)}
+                spots = {spot for start in starts for one in self.now(start, state)
+                         for spot in self.folders_of(one, tests, place, state)}
                 inner = state.copy(folders=frozenset(spots) if len(spots) <= MOST else None)
             listed = None if any(isinstance(arg, Mystery) for arg in starts + rest[:place]) else self.list_find(
                 starts + rest[:place], state)
             self.on_each(rest[place + 1 : end], inner, every_match(place), listed)
+
+    def folders_of(self, start, tests, action, state):
+        """The folders where `find START -execdir` may run something: START, the one that it is in, and guarded ones."""
+        found = set()
+        for top in self.spots(start, state, core.STAY):
+            found.add(show(top))
+            if tests.finds(file_at(start.text, top, top), action):
+                found.add(show(top[:-1]))
+            for guarded in self.policy.guarded:
+                if core.inside(top, guarded[:-1]) and os.path.isdir(show(guarded[:-1])) and any(
+                        tests.finds(file_at(start.text, top, guarded[:-1] + (name,)), action)
+                        for name in os.listdir(show(guarded[:-1]))):
+                    found.add(show(guarded[:-1]))
+        return found
 
     def found(self, start, tests, action, state, verb, trees, through):
         """Asks about all that `find START TESTS` hands to one of its actions.
@@ -913,8 +971,7 @@ class Shell(Programs, Values):
                     self.policy.ask(top, verb)
                 if core.under(folded(top), folded(guarded)) and os.path.lexists(show(guarded)):
                     self.guard(start.text, top, guarded, tests, action, verb, trees)
-            root = File(start.text, os.path.basename(start.text.rstrip("/")) or start.text, 0,
-                        "l" if os.path.islink(show(top)) else "d" if os.path.isdir(show(top)) else None)
+            root = file_at(start.text, top, top)
             tests.look(root)
             if action in root.reached and (trees or verb == "delete" and start.text not in (".", "./")):
                 self.policy.ask(top, verb)
@@ -978,7 +1035,14 @@ class Shell(Programs, Values):
             return
         name = plain_name(plain[0].text)
         if name in ("sh", "bash", "zsh", "dash"):
-            self.hidden(" ".join(a.source if isinstance(a, Mystery) else a.text for a in plain))
+            if not listed:
+                self.hidden(" ".join(a.source if isinstance(a, Mystery) else a.text for a in plain))
+            for field in listed or [Mystery("{}")]:
+                try:
+                    self.launch([fill(arg, "{}", field) for arg in args], state)
+                except Refuse as reason:
+                    if listed or not getattr(reason, "unsure", False):
+                        raise
             return
         found = options([arg for arg in plain[1:] if isinstance(arg, Field)])[0]
         verbs = {"rm": "delete", "unlink": "delete", "rmdir": "delete", "shred": "destroy", "truncate": "empty",
@@ -1276,5 +1340,7 @@ def unclear(text, error):
 
 def unknown_target(target, verb):
     text = target.source if isinstance(target, Mystery) else target.text
-    return Refuse("homebound cannot tell what `%s` stands for, so it cannot tell what this command would %s. "
-                  "Write the path out." % (shorten(text), verb))
+    reason = Refuse("homebound cannot tell what `%s` stands for, so it cannot tell what this command would %s. "
+                    "Write the path out." % (shorten(text), verb))
+    reason.unsure = True
+    return reason

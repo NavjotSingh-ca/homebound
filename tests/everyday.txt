@@ -1369,7 +1369,6 @@ GOFLAGS=-buildvcs=false go build -o app .
 rm -f app && GOFLAGS=-buildvcs=false go build -o app .
 cargo build -q --offline
 cargo clean -q && cargo build -q --offline
-make, with a recipe that writes using >
 make -s
 rm -f out.txt && make -s
 make, for a C program
@@ -1455,7 +1454,6 @@ redis-cli --pipe, adding to a list
 delete the keys it was filling, then load them again
 Use commands that can run twice, such as SET, instead of RPUSH or INCR
 Django migrate, on SQLite
-if it says a table already exists: restore your backup, or remove that table by hand, then migrate
 $S/dj/v/bin/python manage.py migrate -v0
 rm -f db.sqlite3* && $S/dj/v/bin/python manage.py migrate -v0
 Django migrate, on MySQL
@@ -1513,7 +1511,6 @@ bunzip2 big.txt.bz2
 sed -i
 sed -i "s/9/9-9/" big.txt
 rm -f sed?????? && cp $S/big.txt big.txt && sed -i "s/9/9-9/" big.txt
-a loop that appends with >>
 delete the file, then run the loop again
 Write to a new file with >, and rename it when done
 split -l

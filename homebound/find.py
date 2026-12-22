@@ -97,8 +97,12 @@ class Tests:
             self.ask(self.tree, file, True)
         file.pruned = file.pruned and not self.deep or file.depth >= self.limits["-maxdepth"]
 
-    def finds(self, file):
-        return self.limits["-mindepth"] <= file.depth and True in self.ask(self.tree, file, True)
+    def finds(self, file, action=None):
+        """May this file be found, or come to this action?"""
+        if not self.limits["-mindepth"] <= file.depth <= self.limits["-maxdepth"]:
+            return False
+        answers = self.ask(self.tree, file, True)
+        return True in answers if action is None else action in file.reached
 
     def reaches_links(self, action):
         """Can this action be handed a link at all?"""
@@ -190,6 +194,14 @@ def like(text, pattern, any_case):
     if any_case:
         text, pattern = text.lower(), pattern.lower()
     return YES if fnmatch.fnmatchcase(text, pattern) else NO
+
+
+def file_at(start, top, place):
+    """The File at a place, for a `find START` that starts at the place `top`."""
+    full, rest = "/" + "/".join(place), place[len(top) :]
+    kind = "l" if os.path.islink(full) else "d" if os.path.isdir(full) else "f" if os.path.exists(full) else None
+    path = start.rstrip("/") + "/" + "/".join(rest) if rest else start
+    return File(path, rest[-1] if rest else os.path.basename(start.rstrip("/")) or start, len(rest), kind)
 
 
 def files_below(start, top, spot, limit):

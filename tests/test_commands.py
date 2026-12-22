@@ -154,6 +154,14 @@ git archive -o out.tar HEAD
 cd "$(git rev-parse --show-toplevel)" && git pull
 cd $REPO && git commit -m x
 git -C "$REPO" commit -m x
+find . -name '*.txt' -exec sh -c 'rm "$1"' _ {} \;
+find src -name '*.py' -exec bash -c 'mv "$0" "${0%.py}.txt"' {} \;
+remove() { rm -rf "$1"; }; remove build; remove node_modules
+bash -c 'rm -rf "$1"' _ build
+select d in build node_modules; do rm -rf "$d"; done
+start=$(( $(date +%s) - 10 )); touch build/$start
+find . -name out.js -execdir rm -rf cache \;
+find src -name a.py -execdir touch HEAD \;
 git -C "$REPO" worktree list
 git -C "$REPO" config user.name x
 git -C "$REPO" worktree add /tmp/wt
@@ -339,7 +347,17 @@ find . -name .git -prune -o -exec rm -rf {} +
 find . -not -name '*.py' -delete
 find -L . -name '*.txt' -delete
 find build -name x -exec rm -rf ../other \;
-find . -name '*.txt' -exec sh -c 'rm "$1"' _ {} \;
+find .. -name '*.txt' -exec sh -c 'rm "$1"' _ {} \;
+find . -name '*.txt' -exec sh -c 'rm ../other/$(basename "$1")' _ {} \;
+bash -c 'rm -rf "$1"' _ ../other
+remove() { rm -rf "$1"; }; remove ../other
+remove() { rm -rf "$1"; }; remove
+remove() { shift; rm -rf "$1"; }; remove build ../other
+set -- ../other; rm -rf "$1"
+select d in build ../other; do rm -rf "$d"; done
+x=$(( $(rm -rf ../other) + 1 ))
+cp src/a.py ../other/!(x)
+rsync -a ../ src && rm -rf src/app/shared/keep.txt
 git ls-files | xargs rm
 ls ~ | xargs -I{} rm -rf ~/{}
 rmdir ../other
@@ -458,6 +476,10 @@ echo rm -rf ../other | sh -s
 bash <<< 'rm -rf ../other'
 CDPATH=..; cd other && rm -rf keep.txt
 git -C "$REPO" worktree add ../wt
+find src -name src -execdir rm -rf .git/config \;
+find . -name HEAD -execdir rm -f config \;
+find .git -name HEAD -execdir rm -f config \;
+find @APP -maxdepth 0 -execdir rm -rf other \;
 git -C "$REPO" clone https://example.com/x.git @OTHER/x
 git -C "$REPO" reset --hard
 git --git-dir="$REPO/.git" clean -fdx
@@ -571,6 +593,18 @@ class CommandTest(Project):
                 self.assertIsNotNone(self.ask(command))
         for command in ("find src -type f -exec chmod 700 {} +", "find src -name '*.txt' -exec rm {} +", "rm src/*.txt",
                         "for f in src/*.py; do cp notes.txt \"$f\"; done", "sed -i s/a/b/ $(find src -name '*.py')"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.ask(command))
+
+    def test_copies_over_guarded_files(self):
+        os.makedirs(self.base + "/other/.git")
+        open(self.base + "/other/.git/config", "w").close()
+        for command in ("cp -r ../other/. .", "rsync -a ../other/ .", "cp -r ../other/.git .",
+                        "rsync -a ../other/.git .", "cd src && cp -a ../../other/. .."):
+            with self.subTest(command=command):
+                self.assertIn("guarded", self.ask(command))
+        for command in ("cp -r ../other/. src", "rsync -a --exclude .git ../other/ .", "rsync -a --exclude=/.git/ ../other/ .",
+                        "rsync -a ../other/ src/", "rsync -a ../other src/", "cp -r ../other/* ."):
             with self.subTest(command=command):
                 self.assertIsNone(self.ask(command))
 

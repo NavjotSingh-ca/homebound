@@ -15,7 +15,7 @@ class Text:
 
 
 class Var:
-    """$NAME, ${NAME}, or with an operator and a word after it, ${NAME%.js}."""
+    """$NAME, $1, ${NAME}, or with an operator and a word after it, ${NAME%.js}."""
 
     def __init__(self, name, quoted, op=None, word=None):
         self.name, self.quoted, self.op, self.word = name, quoted, op, word
@@ -177,8 +177,6 @@ class Reader:
         if text is None or not self.at(")"):
             self.i = back
             return None
-        if "$(" in text or "`" in text:
-            raise CannotRead("it runs a command inside (( ))")
         self.i += 1
         return text
 
@@ -199,7 +197,7 @@ class Reader:
         end = self.i
         if end < len(self.s) and self.s[end] in "@*#?$!-0123456789":
             self.i += 1
-            return Unknown(self.s[start : self.i])
+            return Var(self.s[end], quoted) if self.s[end].isdigit() else Unknown(self.s[start : self.i])
         while end < len(self.s) and self.s[end] in NAME:
             end += 1
         if end == self.i:
@@ -209,9 +207,9 @@ class Reader:
 
     def operation(self, body, quoted):
         """${NAME}, ${NAME:-word}, ${NAME%word} and the like, or None for anything harder."""
-        if is_name(body):
+        if is_name(body) or body.isdigit():
             return Var(body, quoted)
-        found = re.fullmatch(r"([A-Za-z_]\w*)(:?[-=?]|%%?|##?)(.*)", body, re.S)
+        found = re.fullmatch(r"([A-Za-z_]\w*|\d+)(:?[-=?]|%%?|##?)(.*)", body, re.S)
         if not found or "$(" in body or "`" in body:
             return None
         inner = Reader(found[3], self.depth + 1)
@@ -432,7 +430,7 @@ class Reader:
             body = self.script({"done"})
             self.need("done")
             return Shape("while", [test, body], self.redirects())
-        if keyword == "for":
+        if keyword in ("for", "select"):
             if self.operator() == "(":
                 name, words = self.sum(), None
                 if name is None:

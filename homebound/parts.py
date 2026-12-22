@@ -116,7 +116,18 @@ def fill(arg, slot, field):
     """What `xargs -I slot` makes of an argument."""
     if isinstance(arg, Mystery) or slot not in arg.text:
         return arg
+    if isinstance(field, Mystery):
+        return Mystery(arg.text)
     pieces, found = arg.text.split(slot), Field("")
     for piece in pieces[:-1]:
         found = found + piece + field
     return found + pieces[-1]
+
+
+def with_arguments(state, given):
+    """Sets $0, $1 and so on. Those that are not given are unknown."""
+    for place in range(10):
+        known = place < len(given) and isinstance(given[place], Field)
+        state.values[str(place)] = frozenset([given[place].one_at_a_time() if given[place].has_glob() else given[place]]
+                                             ) if known else None
+    return state
