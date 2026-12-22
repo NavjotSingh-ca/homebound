@@ -600,11 +600,14 @@ class CommandTest(Project):
         os.makedirs(self.base + "/other/.git")
         open(self.base + "/other/.git/config", "w").close()
         for command in ("cp -r ../other/. .", "rsync -a ../other/ .", "cp -r ../other/.git .",
-                        "rsync -a ../other/.git .", "cd src && cp -a ../../other/. .."):
+                        "rsync -a ../other/.git .", "git clone https://example.com/x.git && cp -r x/. .",
+                        "cp -r ../other new && mv new new2 && cp -a new2/. .", "cd src && cp -a ../../other/. .."):
             with self.subTest(command=command):
                 self.assertIn("guarded", self.ask(command))
         for command in ("cp -r ../other/. src", "rsync -a --exclude .git ../other/ .", "rsync -a --exclude=/.git/ ../other/ .",
-                        "rsync -a ../other/ src/", "rsync -a ../other src/", "cp -r ../other/* ."):
+                        "rsync -a ../other/ src/", "rsync -a ../other src/", "cp -r ../other/* .",
+                        "git clone https://example.com/x.git && rm -rf x/.git && cp -r x/* .",
+                        "git clone https://example.com/x.git /tmp/x && cp -r /tmp/x/src . && rm -rf /tmp/x"):
             with self.subTest(command=command):
                 self.assertIsNone(self.ask(command))
 

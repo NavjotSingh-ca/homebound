@@ -125,6 +125,7 @@ class Shell(Programs, Values):
         # The disk is read before the command runs, so what the command does to links itself is kept here.
         self.made = set()  # places where it puts a link, or a folder that may hold one
         self.removed = set()  # places that it deletes or moves away: a link in there may be gone
+        self.gits = set()  # places where it makes a .git, as `git clone` does
         self.source = None  # where the command reads its standard input from, as values.feed gives it
         self.around = None  # the same for the brackets or the loop that it stands in
         self.risky = set()  # variables that were given a deleting command at some point
@@ -774,15 +775,14 @@ class Shell(Programs, Values):
                 # `ln -sfn` replaces a link, where plain `ln -s` would put the new one into the folder behind it.
                 self.change(to.part(0, len(to.text.rstrip("/"))), state, core.STAY, "write to")
         self.known(to, "write to")
-        if moves:
-            for source in sources:
-                self.change(source, state, core.STAY, "move")
         trees = has(found, "-r", "-R", "-a", "--recursive", "--archive") and not links
         places = []
         if not folder:
             places += self.change(to, state, last, "write to")
             if trees:
                 self.through_links(sources[0], to, state)
+            if trees or moves:
+                self.note_git(sources[0], to, state)
         if folder is not False:
             for source in sources if to.has_glob() else self.named(sources, to, state):
                 plain = "" if isinstance(source, Mystery) else source.text.rstrip("/")
@@ -798,11 +798,16 @@ class Shell(Programs, Values):
                     places += self.change(child, state, last, "write to")
                 if trees:
                     self.through_links(source, child, state)
+                if trees or moves:
+                    self.note_git(source, child, state)
         keeps_links = moves or trees or has(found, "-P", "-d", "--no-dereference", "--preserve")
         if links or keeps_links and any(self.may_be_link(source, state) for source in sources):
             globs = [i for i in to.active if to.text[i] in "*?["]
             folder = Field(to.text[: to.text.rfind("/", 0, min(globs)) + 1] or ".") if globs else to
             self.made.update(places or self.spots(folder, state))
+        if moves:
+            for source in sources:
+                self.change(source, state, core.STAY, "move")
         return None
 
     def named(self, sources, to, state):
@@ -882,10 +887,21 @@ class Shell(Programs, Values):
             name = source.text.rsplit("/", 1)[-1]
             if name in ("", ".", ".."):
                 self.overlay(source, to, state, left_out)
+                self.note_git(source, to, state)
             else:
+                self.note_git(source, in_folder(to, source.part(len(source.text) - len(name))), state)
                 self.change(in_folder(to, source.part(len(source.text) - len(name))), state, core.STAY, "write to")
             if has(found, "-a", "-l", "--archive", "--links") and self.may_be_link(source, state):
                 self.made.update(self.spots(to, state))
+
+    def note_git(self, source, to, state):
+        """If a folder that is copied or moved holds a .git, so will its new place."""
+        if isinstance(source, Mystery):
+            return
+        for one in self.now(source, state):
+            for place in self.spots(one, state):
+                if os.path.lexists(show(place + (".git",))) or place + (".git",) in self.gits:
+                    self.gits.update(spot + (".git",) for new in self.now(to, state) for spot in self.spots(new, state))
 
     def overlay(self, source, to, state, left_out=()):
         """`cp -r a/. b` also writes to what is guarded in b, if a has the same."""
@@ -896,7 +912,7 @@ class Shell(Programs, Values):
                         for guarded in self.policy.guarded:
                             rest = guarded[len(place) :]
                             if core.inside(folded(place), folded(guarded)) and not set(rest) & set(left_out) and (
-                                    os.path.lexists(show(top + rest))):
+                                    os.path.lexists(show(top + rest)) or any(core.under(g, top + rest) for g in self.gits)):
                                 self.policy.ask(guarded, "write to")
 
     def run_find(self, args, state):

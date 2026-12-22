@@ -148,6 +148,7 @@ class Programs:
             for target in values(found, "--separate-git-dir"):
                 self.change(git_at(target, here), state, core.FOLLOW, "write to")
             here = git_at(rest[0], here) if rest else here
+            self.gits.update(place + (".git",) for place in self.spots(here or Field("."), state) if state.folders)
         for spot in others or [here]:
             self.git_in(spot, state, what)
 
@@ -172,10 +173,11 @@ class Programs:
             if target.text.rstrip("/").rsplit("/", 1)[-1] in ("", ".", ".."):
                 self.git_in(target, state, "clone")  # git does this only if the folder is empty
             else:
-                self.change(target, state, core.FOLLOW, "write to")
+                self.gits.update(place + (".git",) for place in self.change(target, state, core.FOLLOW, "write to"))
         elif rest and plain(rest[0]):
             name = re.sub(r"\.git$", "", rest[0].text.rstrip("/")).replace(":", "/").rsplit("/", 1)[-1]
-            self.change(git_at(Field(name or "clone"), here), state, core.FOLLOW, "write to")
+            target = git_at(Field(name or "clone"), here)
+            self.gits.update(place + (".git",) for place in self.change(target, state, core.FOLLOW, "write to"))
         elif rest:
             self.into(here or Field("."), state)
 
