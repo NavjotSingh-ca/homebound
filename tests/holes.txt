@@ -1,0 +1,221 @@
+# Commands that homebound 0.2.0 allowed, though they change something outside the project. ⏎ stands for a new line.
+git --git-dir=../other/.git reset --hard
+GIT_DIR=../other/.git git reset --hard
+GIT_DIR=../other/.git GIT_WORK_TREE=../other git clean -fdx
+export GIT_DIR=../other/.git; git reset --hard
+git -C ../other branch -D main
+git -C ../other tag -d v1
+git -C ../other update-ref -d HEAD
+git -C ../other gc --prune=now
+git -C ../other remote remove origin
+git -C ../other config user.name x
+git -C ../other worktree prune
+git -C ../other filter-branch --all
+git -C ../other reflog expire --expire=now --all
+git -C ../other sparse-checkout set x
+git -C ../other read-tree -u HEAD
+git -C ../other checkout-index -a -f
+git -C ../other bisect start
+git -C ../other notes add -m x
+git -C ../other lfs pull
+git -C ../other maintenance run
+git submodule foreach 'git clean -fdx; rm -rf ../../other'
+git clone --separate-git-dir=../sgd https://x/y vendor/y
+git clone --separate-git-dir ../sgd https://x/y vendor/y
+git init --separate-git-dir=../sgd
+git init --separate-git-dir ../sgd .
+git diff --output=../x.patch
+git diff --output ../x.patch
+git log --output=../x.log
+git show --output=../other/keep.txt HEAD
+git bundle create ../x.bundle --all
+git bundle create ../other/keep.txt HEAD
+git checkout-index --prefix=../other/ -a
+git checkout-index -a --prefix ../other/
+git rebase -x 'rm -rf ../other' main
+git rebase --exec 'rm -rf ../other' main
+git rebase --exec='rm -rf ../other' main
+git bisect run rm -rf ../other
+git --config-env a=b -C ../other clean -fdx
+gh release download v1 -D ../other
+gh release download v1 --dir ../other
+gh release download v1 -O ../other/keep.txt --clobber
+gh run download 1 -D ../other
+gh run download 1 --dir=../other
+gh gist clone x ../y
+tar --one-top-level=../other -xf a.tar
+tar -xf a.tar --one-top-level=../other
+tar -cf a.tar -I 'x' --listed-incremental=../snap src
+tar -cf a.tar -g ../snap src
+brotli ../other/keep.txt
+brotli -o ../other/x a
+curl --stderr ../other/err https://x
+curl --hsts ../other/t https://x
+curl --alt-svc ../other/t https://x
+curl --libcurl ../other/x.c https://x
+wget --save-cookies ../other/c https://x
+wget --warc-file=../other/w https://x
+aria2c -d ../other https://x
+aria2c -o ../other/x https://x
+perl -I lib -pi -e s/a/b/ ../other/keep.txt
+perl -pi -es/a/b/ ../other/keep.txt
+sed -I '' s/a/b/ ../other/keep.txt
+sed -I.bak s/a/b/ ../other/keep.txt
+gsed -i s/a/b/ ../other/keep.txt
+grm -rf ../other
+gmv ../other x
+gcp a ../other/
+gln -s a ../other/
+gfind ../other -delete
+gtruncate -s0 ../other/keep.txt
+gtouch ../other/x
+gchmod 777 ../other
+gmkdir ../new
+uniq a ../other/keep.txt
+patch -r ../other/rej a x.patch
+rsync -av --log-file=../other/log src/ dst/
+rsync -a --backup-dir ../../other -b src/ dst/
+rsync -a --write-batch=../other/b src/ dst/
+sftp h:/x ../other/x
+rcp h:x ../other/
+link a ../other/x
+chmod -R -N ../other
+chflags uchg ../other
+chattr +i ../other
+xattr -cr ../other
+xattr -d com.apple.quarantine ../other/x
+xattr -w a b ../other/x
+fallocate -l 1G ../other/x
+srm -rf ../other
+wipe -rf ../other
+safe-rm -rf ../other
+npx shx rm -rf ../other
+shx rm -rf ../other
+npx cpy-cli a ../other
+npx mkdirp ../new
+npx ncp a ../other
+npx copyfiles a ../other
+npx cross-env A=1 rm -rf ../other
+npx cross-env A=1 rimraf ../other
+npx dotenv -- rm -rf ../other
+npx -c 'rm -rf ../other'
+npx --call 'rm -rf ../other'
+npm exec -c 'rm -rf ../other'
+npm exec --call='rm -rf ../other'
+npm --silent exec rimraf ../other
+pnpm rimraf ../other
+pnpm --filter x exec rimraf ../other
+pnpm -r exec rm -rf ../other
+yarn rimraf ../other
+yarn run rimraf ../other
+uv run rm -rf ../other
+poetry run rm -rf ../other
+pipenv run rm -rf ../other
+bundle exec rm -rf ../other
+conda run -n x rm -rf ../other
+direnv exec . rm -rf ../other
+dotenv rm -rf ../other
+op run -- rm -rf ../other
+aws-vault exec x -- rm -rf ../other
+doppler run -- rm -rf ../other
+mise exec -- rm -rf ../other
+asdf exec rm -rf ../other
+rbenv exec rm -rf ../other
+sudo -nu ann rm -rf ../other
+sudo A=1 rm -rf ../other
+sudo -E A=1 rm -rf ../other
+sudo -iu ann rm -rf other
+sudo -i -u ann sh -c 'rm -rf x'
+sudo -s <<< 'rm -rf ../other'
+sudo --prompt x rm -rf ../other
+sudo --chdir=../other rm -rf keep.txt
+runuser -u ann -- rm -rf ../other
+runuser -l ann -c 'rm -rf x'
+pkexec rm -rf ../other
+env -vS 'rm -rf ../other'
+nice --adjustment 5 rm -rf ../other
+ionice --class 3 rm -rf ../other
+stdbuf --output L rm -rf ../other
+/usr/bin/time -o ../other/x ls
+/usr/bin/time --format %e rm -rf ../other
+arch -arch arm64 rm -rf ../other
+unshare -r rm -rf ../other
+firejail rm -rf ../other
+numactl -N 0 rm -rf ../other
+chrt 5 rm -rf ../other
+prlimit --nproc=5 rm -rf ../other
+at now <<< 'rm -rf ../other'
+echo 'rm -rf ../other' | at now
+strace -o ../other/x ls
+valgrind rm -rf ../other
+perf stat rm -rf ../other
+perf record -o ../other/x ls
+hyperfine 'rm -rf ../other'
+ls | entr -r rm -rf ../other
+watchexec rm -rf ../other
+nodemon --exec 'rm -rf ../other'
+npx concurrently 'rm -rf ../other' 'ls'
+tmux new -d 'rm -rf ../other'
+tmux send-keys 'rm -rf ../other' Enter
+echo ../other | xargs --max-args 1 rm -rf
+echo ../other | xargs -J % rm -rf %
+echo ../other | xargs -I{} git -C {} clean -fdx
+echo ../other/x | xargs mkdir -p
+echo ../other/x | xargs -I{} curl -o {} https://x
+echo ../other | xargs -I{} tar xf a.tar -C {}
+echo https://x | xargs wget -P ../other
+echo x | xargs -I{} wget {} -O ../other/x
+echo ../other/keep.txt | xargs awk -i inplace x
+echo ../other/keep.txt | xargs sort -o
+find -O3 ../other -name x -delete
+find -D exec ../other -name x -delete
+find ../other -name .git -execdir git clean -fdx \;
+find .. -maxdepth 1 -type d -exec git -C {} clean -fdx \;
+find . -name '*.tar' -exec tar xf {} -C ../other \;
+find .. -type f -exec awk -i inplace x {} +
+find .. -type f -exec sort -o {} {} \;
+bash -o pipefail -c "rm -rf ../other"
+bash -euo pipefail -c "rm -rf ../other"
+bash +x -c "rm -rf ../other"
+bash -O extglob -c "rm -rf ../other"
+bash --rcfile x -c "rm -rf ../other"
+bash -c -- 'rm -rf ../other'
+bash <(echo 'rm -rf ../other')
+source <(echo 'rm -rf ../other')
+source /dev/stdin <<< 'rm -rf ../other'
+fish -c 'rm -rf ../other'
+tcsh -c 'rm -rf ../other'
+ash -c 'rm -rf ../other'
+echo 'rm -rf ../other' | tee /dev/null | bash
+cat <<E | bash⏎rm -rf ../other⏎E
+cat <<'E' | sudo bash⏎rm -rf ../other⏎E
+bash /dev/stdin <<'E'⏎rm -rf ../other⏎E
+(bash) <<'E'⏎rm -rf ../other⏎E
+{ bash; } <<'E'⏎rm -rf ../other⏎E
+rm -rf **/../../other
+rm -rf src/**/../../../other
+ln -s ../other src/lnk; rm -rf src/*/keep.txt
+ln -s ../other/keep.txt lnk; touch ln*
+ln -s ../other/keep.txt lnk; echo x > ln?
+ln -s ../other lnk; for d in l*; do rm -rf $d/keep.txt; done
+uv run -- rm -rf ../other
+uv run --with x rm -rf ../other
+pnpm --filter web exec rm -rf ../../../other
+npm exec --package=rimraf -c 'rimraf ../other'
+cd ../other && git branch -D x
+cd ../other && git tag v1
+cd ../other && git tag -a v1 -m x
+cd ../other && git remote add x y
+cd ../other && git config user.name x
+cd ../other && git gc
+cd ../other && git worktree prune
+cd ../other && git worktree add /tmp/x
+git -C ../other worktree remove /tmp/x
+git bundle create -q ../x.bundle HEAD
+git rebase -i --exec 'rm -rf ../other' HEAD~2
+git submodule foreach 'rm -rf ../../other'
+echo x | crontab
+find . -name '*.log' -exec tar -rf ../x.tar {} +
+bash -c "$(printf 'cd ..\nrm -rf other')"
+x=$(cat <<'Q'⏎cd ..⏎rm -rf other⏎Q⏎); bash -c "$x"
+find . -name '*.py' -exec sed -i s/a/b/ {} ../other/keep.txt \;

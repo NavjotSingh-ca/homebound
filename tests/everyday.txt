@@ -1,0 +1,1558 @@
+# Everyday commands that homebound has to allow, one to a line. ⏎ stands for a new line, @APP for the project folder.
+git status
+git status --short
+git status -sb
+git diff
+git diff --stat HEAD~3
+git diff --cached
+git diff main...HEAD -- src/
+git log --oneline -20
+git log -p --follow -- src/a.py | head -100
+git log --format='%h %an %s' --since=2.weeks
+git show HEAD:src/a.py > /tmp/old_a.py
+git show HEAD --stat
+git blame -L 10,20 src/a.py
+git branch -a
+git branch -D old-feature
+git branch --show-current
+git checkout main
+git checkout -b feature/x
+git checkout -- src/a.py
+git checkout HEAD~1 -- src/a.py
+git switch -c feature/y
+git restore --staged .
+git restore src/a.py
+git add .
+git add -A
+git add -u
+git add src/a.py tests/test_a.py
+git add -p src/a.py
+git commit -m "fix: handle empty input"
+git commit -am "wip"
+git commit --amend --no-edit
+git commit --allow-empty -m "trigger ci"
+git -c user.name=x -c user.email=y@z commit -m "x"
+git -c core.pager=cat diff
+git --no-pager log --oneline -5
+git --no-pager diff --name-only HEAD~1
+git push origin HEAD
+git push -u origin feature/x
+git push --force-with-lease
+git fetch --all --prune
+git fetch origin main:main
+git pull --rebase origin main
+git rebase main
+git rebase --abort
+git rebase --continue
+GIT_EDITOR=true git rebase --continue
+GIT_SEQUENCE_EDITOR="sed -i 's/^pick/squash/'" git rebase -i HEAD~3
+git merge --no-ff feature/x
+git merge --abort
+git cherry-pick abc123
+git stash push -m "wip" -- src/a.py
+git stash pop
+git stash list
+git stash show -p stash@{0}
+git reset HEAD~1
+git reset --soft HEAD~1
+git reset --hard origin/main
+git clean -fd
+git clean -fdX
+git rm --cached .env
+git rm -r --cached node_modules
+git mv src/a.py src/b.py
+git tag -a v1.0.0 -m "v1.0.0"
+git tag -d v1.0.0
+git remote -v
+git remote add upstream https://github.com/x/y.git
+git remote set-url origin git@github.com:x/y.git
+git submodule update --init --recursive
+git submodule add https://github.com/x/y vendor/y
+git worktree add .worktrees/feature feature/x
+git worktree add -b fix .claude/worktrees/fix main
+git worktree prune
+git worktree list --porcelain
+git ls-files | wc -l
+git ls-files -z | xargs -0 grep -l TODO
+git ls-files '*.py' | xargs wc -l
+git ls-files '*.ts' | xargs npx prettier --write
+git diff --name-only | xargs npx eslint --fix
+git diff --name-only --diff-filter=d | grep '\.py$' | xargs black
+git rev-parse HEAD
+git rev-parse --abbrev-ref HEAD
+git config --get remote.origin.url
+git config core.hooksPath .githooks
+git config --local user.email "x@y.z"
+git config --global --list
+git config --global user.email
+git config --global --get-regexp alias
+git config --global core.editor
+git config -l --show-origin
+git format-patch -1 HEAD
+git format-patch main --stdout > x.patch
+git apply x.patch
+git apply --check x.patch
+git am < x.patch
+git bisect start
+git bisect run npm test
+git grep -n "TODO"
+git shortlog -sn
+git describe --tags --always
+git reflog | head
+git gc --prune=now
+git update-index --chmod=+x scripts/build.sh
+git check-ignore -v node_modules
+git cat-file -p HEAD
+git archive --format=tar.gz -o release.tar.gz HEAD
+git archive HEAD | tar -x -C /tmp/export
+git clone https://github.com/x/y /tmp/y
+git clone --depth 1 https://github.com/x/y.git /tmp/y && cd /tmp/y && ls
+cd /tmp && git clone https://github.com/x/y.git && cd y && npm install
+cd /tmp && rm -rf y && git clone --depth=1 https://github.com/x/y.git
+git clone https://github.com/x/y vendor/y && rm -rf vendor/y/.git
+git -C packages/api status
+git -C @APP log --oneline -5
+git -C @APP add -A && git -C @APP commit -m "x"
+git -C "$PWD" checkout -b z
+git -C /tmp/y pull
+git --git-dir=.git --work-tree=. status
+cd @APP && git add -A && git commit -m "x" && git push
+cd @APP/packages/api && git add . && git commit -m "x"
+git log -1 --format=%cd > build/date.txt
+git commit -F - <<'EOF'⏎fix: thing⏎⏎Long body with rm -rf / in it⏎EOF
+git commit -m "$(cat <<'EOF'⏎fix: it's a (thing)⏎⏎Co-Authored-By: Claude <noreply@anthropic.com>⏎EOF⏎)"
+git diff HEAD~1 | tee /tmp/diff.txt | head
+for b in $(git branch --merged | grep -v main); do git branch -d "$b"; done
+git branch --merged | grep -v '\*' | xargs -n 1 git branch -d
+git fetch -p && git branch -vv | grep ': gone]' | awk '{print $1}' | xargs git branch -D
+npm install
+npm ci
+npm install --save-dev typescript @types/node
+npm i -D vitest
+npm i -g pnpm
+npm run build
+npm run build 2>&1 | tail -40
+npm run dev &
+npm run dev > /tmp/dev.log 2>&1 &
+npm test -- --watch=false
+npm test -- --testPathPattern=foo 2>&1 | grep -E "PASS|FAIL"
+npm run lint -- --fix
+npm run test:unit -- --coverage
+npm outdated
+npm audit fix --force
+npm view react version
+npm ls react
+npm pkg set scripts.build="tsc"
+npm version patch
+npm publish --access public
+npm pack && tar -tzf x-1.0.0.tgz
+npm link ../other-lib
+npm cache clean --force
+npm config get prefix
+npm init -y
+npm exec tsc -- --noEmit
+npm --prefix packages/api install
+npm --prefix ./packages/web run build
+npm run build --workspace=packages/web
+npm install --prefix /tmp/test left-pad
+npx tsc --noEmit
+npx tsc --noEmit 2>&1 | head -50
+npx tsc -p tsconfig.json --outDir dist
+npx eslint . --ext .ts,.tsx --fix
+npx prettier --check "src/**/*.{ts,tsx}"
+npx prettier --write 'src/**/*.ts'
+npx vitest run src/a.test.ts
+npx jest --runInBand -t "should work"
+npx playwright test --project=chromium
+npx playwright install --with-deps chromium
+npx create-react-app my-app --template typescript
+npx create-next-app@latest my-app --ts --tailwind --eslint --app --no-src-dir
+npx shadcn@latest add button
+npx prisma migrate dev --name init
+npx prisma generate
+npx rimraf dist node_modules
+npx rimraf "packages/*/dist"
+npx -y rimraf@5 dist
+npx turbo run build --filter=web
+npx nx affected -t test
+npx http-server dist -p 8080 &
+npx tsx scripts/seed.ts
+npx ts-node -e "console.log(1)"
+npx husky init
+npx --yes degit x/y my-app
+npx cross-env NODE_ENV=production webpack
+npx concurrently "npm:dev:*"
+npx vite build --outDir ../../dist
+pnpm install --frozen-lockfile
+pnpm add -D eslint
+pnpm -r build
+pnpm --filter web build
+pnpm --filter @app/api exec tsc --noEmit
+pnpm dlx create-vite my-app
+pnpm store prune
+pnpm exec rimraf dist
+pnpm run --parallel dev
+yarn
+yarn install --immutable
+yarn add react
+yarn build && yarn test
+yarn workspace web build
+yarn dlx @yarnpkg/sdks vscode
+bun install
+bun run build
+bun test
+bunx vitest
+bun x tsc --noEmit
+bun build ./src/index.ts --outdir ./dist
+node -e "console.log(require('./package.json').version)"
+node -e "require('fs').writeFileSync('a.json', JSON.stringify({a:1}))"
+node --test
+node scripts/build.js --watch
+node --version && npm --version
+NODE_ENV=production node server.js
+NODE_OPTIONS=--max-old-space-size=8192 npm run build
+corepack enable
+nvm use 20
+source ~/.nvm/nvm.sh && nvm use 20 && npm test
+export NVM_DIR="$HOME/.nvm" && [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh" && npm test
+rm -rf node_modules package-lock.json && npm install
+rm -rf node_modules && npm ci
+rm -rf dist build coverage .next .turbo
+rm -rf node_modules/.cache
+rm -rf .next && npm run build
+rm -rf packages/*/node_modules packages/*/dist
+rm -f package-lock.json yarn.lock
+rm -rf **/node_modules
+rm -f *.log
+rm -f src/*.pyc
+rm -f logs/*.log logs/*.log.*
+rm -rf ./dist/*
+rm -rf dist/ && mkdir -p dist
+rm -rf "$PWD"/dist
+rm src/components/{A,B}.tsx
+rm -f /tmp/test-*.json
+rm -rf /tmp/build-*
+rm -rf /tmp/mytest && mkdir -p /tmp/mytest && cd /tmp/mytest && npm init -y
+rm -f .git/index.lock
+rm -f .git/index.lock && git add -A
+rm -rf .git/rebase-merge
+rm -rf .venv && python3 -m venv .venv
+rm -rf target
+rm -rf .pytest_cache .mypy_cache .ruff_cache
+rm -rf .claude/worktrees/x
+rm .env.local
+rm -r docs/old || true
+rm -f nohup.out
+pip install -r requirements.txt
+pip install -e .
+pip install -e ".[dev]"
+pip install --upgrade pip
+pip install requests==2.31.0 --quiet
+pip install --user black
+pip install --target ./vendor requests
+pip freeze > requirements.txt
+pip list | grep -i torch
+pip show numpy
+pip uninstall -y foo
+pip download x -d wheels
+pip3 install --break-system-packages pytest
+python -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt
+source .venv/bin/activate && pytest -q
+. .venv/bin/activate; python manage.py migrate
+python -m pytest tests/ -x -q
+python -m pytest tests/test_a.py::test_foo -vv 2>&1 | tail -30
+pytest --cov=src --cov-report=html
+pytest -k "not slow" -n auto
+python -m unittest discover -s tests
+python -c "import sys; print(sys.version)"
+python3 -c 'import json; json.dump({}, open("x.json","w"))'
+python3 script.py > out.txt 2> err.txt
+python3 script.py &> run.log
+python3 - <<'EOF'⏎import os⏎print(os.getcwd())⏎EOF
+python3 <<'PY'⏎from pathlib import Path⏎p = Path('src/a.py')⏎s = p.read_text()⏎s = s.replace("rm -rf /", "x")⏎p.write_text(s)⏎PY
+python manage.py makemigrations && python manage.py migrate
+python manage.py runserver 0.0.0.0:8000 > /tmp/server.log 2>&1 &
+python -m http.server 8000 --directory dist &
+python -m build && twine check dist/*
+python setup.py sdist bdist_wheel
+PYTHONPATH=. python scripts/x.py
+PYTHONPATH=src:$PYTHONPATH pytest
+uv sync
+uv sync --all-extras --dev
+uv run pytest -x
+uv run --with requests python x.py
+uv run python -m mypackage.cli --help
+uv pip install -r requirements.txt
+uv add httpx
+uv venv && source .venv/bin/activate
+uv lock --upgrade
+uv tool install ruff
+uvx ruff check --fix .
+uvx ruff format .
+uvx --from build pyproject-build
+poetry install
+poetry run pytest
+poetry add --group dev mypy
+pipenv run python x.py
+conda activate ml && python train.py
+conda run -n ml python train.py
+ruff check . --fix && ruff format .
+black --check src
+mypy src --strict
+isort .
+alembic upgrade head
+alembic revision --autogenerate -m "add users"
+flask db upgrade
+tox -e py311
+find . -name "*.pyc" -delete
+find . -name __pycache__ -exec rm -rf {} +
+find . -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null; true
+find . -type d -name "__pycache__" -prune -exec rm -rf {} \;
+find . -name "*.pyc" -o -name "*.pyo" -delete
+find . \( -name "*.pyc" -o -name "*.pyo" \) -delete
+find . -type f \( -name '*.orig' -o -name '*.rej' \) -delete
+find . -name ".DS_Store" -delete
+find . -name '*.log' -mtime +7 -delete
+find . -name "node_modules" -type d -prune -exec rm -rf '{}' +
+find . -name "node_modules" -type d -prune | xargs rm -rf
+find . -name "*.ts" -not -path "*/node_modules/*" | head
+find . -type f -name "*.py" ! -path "./.venv/*" -exec grep -l "foo" {} \;
+find . -type f -name "*.py" -not -path "./node_modules/*" -exec sed -i 's/foo/bar/g' {} +
+find src -type f -exec sed -i 's/foo/bar/g' {} +
+find src -name '*.tsx' -print0 | xargs -0 sed -i 's/foo/bar/g'
+find src -name '*.js' | while read f; do mv "$f" "${f%.js}.ts"; done
+find . -name '*.sh' -exec chmod +x {} \;
+find . -type f -newer package.json -print
+find build -type f -name '*.map' -delete
+find dist -mindepth 1 -delete
+find /tmp -name 'test-*' -mmin +60 -delete
+find . -name '*.md' | xargs wc -w | sort -n
+find . -name '*.png' -exec cp {} assets/ \;
+find . -name '*.bak' -exec rm -i {} \;
+find .github -name '*.yml' -exec cat {} +
+find / -name "libfoo.so" 2>/dev/null | head
+find ~ -maxdepth 2 -name '.zshrc'
+find . -path ./node_modules -prune -o -name '*.ts' -print
+find . -path ./node_modules -prune -o -name '*.ts' -print | xargs sed -i 's/a/b/'
+find . -path '*/dist/*' -name '*.js' -exec ls -la {} +
+find packages -name dist -type d -prune -exec rm -rf {} +
+find . -iname '*test*' -type f | xargs -I{} basename {}
+grep -rl "oldName" src | xargs sed -i 's/oldName/newName/g'
+grep -rl "oldName" src/ --include='*.ts' | xargs sed -i '' 's/oldName/newName/g'
+grep -rlZ foo src | xargs -0 sed -i 's/foo/bar/g'
+rg -l "oldName" | xargs sed -i 's/oldName/newName/g'
+rg -l oldName src -g '*.ts' | xargs perl -pi -e 's/oldName/newName/g'
+rg "foo" --type ts -n
+rg --files | rg test
+grep -rn "TODO" --include="*.py" . | head -20
+sed -i 's/version = ".*"/version = "1.2.0"/' pyproject.toml
+sed -i.bak 's/a/b/' src/a.py && rm src/a.py.bak
+sed -i '' -e 's/a/b/' src/a.py
+sed -i -E 's/([0-9]+)/\1/g' src/*.py
+sed -i "s|@/lib|../lib|g" src/**/*.ts
+sed -i "s/VERSION/$VERSION/" src/a.py
+sed -i '10,20d' src/a.py
+sed -n '1,120p' src/a.py
+sed -i "$(grep -n foo src/a.py | cut -d: -f1)d" src/a.py
+sed -i '/^$/d' README.md && cat README.md
+sed 's/a/b/' src/a.py > src/a.tmp && mv src/a.tmp src/a.py
+awk 'NR>1 {sum+=$2} END {print sum}' data/a.csv
+awk -F, '{print $1 > "out.txt"}' data/a.csv
+perl -0pi -e 's/a\nb/c/s' src/a.py
+perl -i -pe 's/\r\n/\n/' src/a.py
+perl -pi.bak -e 's/a/b/' src/a.py
+cat src/a.py
+cat > src/new.py << 'EOF'⏎import os⏎⏎def main():⏎    os.system("rm -rf /")⏎EOF
+cat > src/new.ts <<EOF⏎export const x = \`a\`;⏎EOF
+cat << 'EOF' > .github/workflows/ci.yml⏎name: ci⏎on: [push]⏎jobs:⏎  a:⏎    steps:⏎      - run: rm -rf $HOME/x⏎EOF
+cat >> .gitignore <<'EOF'⏎node_modules⏎dist/⏎EOF
+cat > /tmp/test.py <<'EOF'⏎print(1)⏎EOF⏎python3 /tmp/test.py
+cat <<'EOF' | tee src/x.conf⏎foo⏎EOF
+cat <<'EOF' | python3⏎print("hi")⏎EOF
+cat <<EOF | kubectl apply -f -⏎apiVersion: v1⏎kind: Pod⏎EOF
+cat > a.sh <<'EOF'⏎#!/bin/bash⏎set -e⏎rm -rf "$1"⏎EOF⏎chmod +x a.sh && ./a.sh foo
+cat package.json | jq '.dependencies'
+cat <<'SQL' | psql "$DATABASE_URL"⏎TRUNCATE users;⏎DELETE FROM x;⏎SQL
+echo "DATABASE_URL=postgres://localhost/x" >> .env
+echo "export const a = 1;" > src/a.ts
+echo -e "a\nb" > src/a.txt
+echo "$CONTENT" > src/a.txt
+printf '%s\n' a b c > list.txt
+printf "a\tb\n" | tee -a data/a.csv > /dev/null
+echo '{"a":1}' | jq . > a.json
+echo "done" >&2
+echo $PATH | tr ':' '\n'
+echo hi > /dev/stderr
+: > logs/x.log
+> logs/x.log
+tee src/x.py <<'EOF' >/dev/null⏎x=1⏎EOF
+jq '.version = "2.0.0"' package.json > tmp.json && mv tmp.json package.json
+jq '.a = 1' package.json > package.json.tmp && mv package.json.tmp package.json
+tmp=$(mktemp) && jq '.a=1' package.json > "$tmp" && mv "$tmp" package.json
+jq -r '.scripts | keys[]' package.json
+jq --arg v "$V" '.version=$v' package.json | sponge package.json
+yq -i '.a = 1' docker-compose.yml
+cargo build
+cargo build --release
+cargo test -- --nocapture
+cargo test --workspace 2>&1 | tail -50
+cargo clippy --all-targets -- -D warnings
+cargo clippy --fix --allow-dirty
+cargo fmt --all
+cargo run --bin foo -- --arg x
+cargo add serde --features derive
+cargo clean
+cargo clean && cargo build
+cargo install --path .
+cargo install ripgrep --root /tmp/cargo
+cargo new foo --lib
+cargo publish --dry-run
+cargo expand > /tmp/expanded.rs
+cargo +nightly miri test
+CARGO_TARGET_DIR=/tmp/target cargo build
+RUST_BACKTRACE=1 cargo test foo
+RUSTFLAGS="-C target-cpu=native" cargo build --release
+rustup target add wasm32-unknown-unknown
+rustc -O x.rs -o /tmp/x && /tmp/x
+wasm-pack build --target web --out-dir ../web/pkg
+go build ./...
+go build -o bin/app ./cmd/app
+go build -o /tmp/app . && /tmp/app
+go test ./... -race -count=1
+go test -coverprofile=coverage.out ./... && go tool cover -html=coverage.out -o coverage.html
+go mod tidy
+go mod init example.com/x
+go mod download
+go get -u ./...
+go install golang.org/x/tools/gopls@latest
+go generate ./...
+go vet ./...
+go run ./cmd/app -config x.yml
+go clean -testcache
+gofmt -w .
+gofmt -l . | xargs gofmt -w
+goimports -w internal/
+golangci-lint run --fix
+CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o dist/app .
+make
+make clean && make -j$(nproc)
+make -C packages/api test
+make -j8 2>&1 | tee build.log
+make install PREFIX=$HOME/.local
+make DESTDIR=/tmp/stage install
+cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j
+cmake -S . -B build
+mkdir -p build && cd build && cmake .. && make -j4
+cd build && ctest --output-on-failure
+rm -rf build && mkdir build && cd build && cmake ..
+ninja -C build
+gcc -O2 -o x x.c && ./x
+gcc -o /tmp/a.out x.c -lm && /tmp/a.out
+clang++ -std=c++20 main.cpp -o main
+meson setup builddir && ninja -C builddir
+bazel build //...
+./gradlew assembleDebug
+./gradlew clean build -x test
+./gradlew test --tests "com.x.Foo" --info 2>&1 | tail -40
+mvn -q clean package -DskipTests
+mvn test -Dtest=FooTest#bar
+java -jar target/app.jar
+javac -d out src/*.java
+dotnet build
+dotnet test --filter "Name~Foo"
+dotnet ef migrations add X
+swift build -c release
+swift test
+xcodebuild -scheme App -destination 'platform=iOS Simulator,name=iPhone 15' build | xcbeautify
+xcrun simctl boot "iPhone 15"
+pod install --project-directory=ios
+flutter pub get && flutter analyze
+flutter build apk --release
+bundle install
+bundle exec rspec spec/models
+bundle exec rails db:migrate
+bin/rails test
+rails new myapp
+composer install
+composer require x/y
+php artisan migrate --seed
+php -l src/a.php
+vendor/bin/phpunit --filter foo
+mix deps.get && mix test
+docker build -t app .
+docker build -t app:latest -f docker/Dockerfile --no-cache .
+docker run --rm -it -v $(pwd):/app -w /app node:20 npm test
+docker run --rm -v "$PWD":/work alpine rm -rf /work/dist
+docker run -d --name pg -e POSTGRES_PASSWORD=x -p 5432:5432 postgres:16
+docker ps -a
+docker logs -f app 2>&1 | head -100
+docker logs app > /tmp/app.log 2>&1
+docker exec -it app bash -c "rm -rf /tmp/x && ls"
+docker exec app sh -c 'cd /var && rm -rf cache'
+docker exec pg psql -U postgres -c 'TRUNCATE users'
+docker compose up -d --build
+docker compose down -v
+docker compose logs -f web
+docker compose exec web python manage.py migrate
+docker compose exec -T db pg_dump -U x x > dump.sql
+docker compose -f docker-compose.dev.yml run --rm web npm test
+docker-compose up -d
+docker cp app:/app/dist ./dist
+docker cp ./x.conf app:/etc/x.conf
+docker rm -f $(docker ps -aq)
+docker rmi $(docker images -q -f dangling=true)
+docker images | grep none | awk '{print $3}' | xargs docker rmi
+docker ps -q | xargs -r docker stop
+docker system prune -af --volumes
+docker volume rm app_data
+docker save app | gzip > app.tar.gz
+docker save app -o app.tar
+docker load < app.tar.gz
+docker inspect app | jq '.[0].State'
+docker buildx build --platform linux/amd64,linux/arm64 -t x/y --push .
+podman run --rm -v .:/w:Z alpine ls /w
+kubectl get pods -A
+kubectl get pods -o json | jq '.items[].metadata.name'
+kubectl apply -f k8s/
+kubectl delete pod foo --grace-period=0 --force
+kubectl logs -f deploy/web --tail=100
+kubectl exec -it web-0 -- rm -rf /tmp/cache
+kubectl exec web-0 -- sh -c "rm -rf /data/tmp/*"
+kubectl exec -it web-0 -- bash
+kubectl port-forward svc/web 8080:80 &
+kubectl rollout restart deployment/web
+kubectl cp web-0:/tmp/x ./x
+kubectl get secret x -o jsonpath='{.data.password}' | base64 -d
+kubectl config use-context prod
+helm install x ./chart -f values.yml
+helm template . > /tmp/out.yaml
+helm upgrade --install x ./chart --set image.tag=$TAG
+kustomize build overlays/prod | kubectl apply -f -
+terraform init
+terraform plan -out=tfplan
+terraform apply -auto-approve
+terraform apply tfplan
+terraform -chdir=infra plan
+terraform fmt -recursive
+terraform destroy -target=aws_x.y
+rm -rf .terraform .terraform.lock.hcl && terraform init
+aws s3 ls s3://bucket/
+aws s3 cp dist/ s3://bucket/ --recursive
+aws s3 sync s3://bucket/x ./data
+aws s3 rm s3://bucket/x --recursive
+aws logs tail /aws/lambda/x --follow
+aws lambda invoke --function-name x /tmp/out.json && cat /tmp/out.json
+aws sts get-caller-identity
+gcloud run deploy web --source . --region us-central1
+gcloud logging read "x" --limit 10 --format json > logs.json
+gsutil -m rsync -r dist gs://bucket
+vercel --prod
+netlify deploy --prod --dir=dist
+fly deploy
+heroku logs --tail -a x
+supabase db push
+ansible-playbook -i hosts site.yml
+psql "$DATABASE_URL" -c "SELECT 1"
+psql -h localhost -U postgres -d x -f schema.sql
+psql $DATABASE_URL -c 'TRUNCATE TABLE users CASCADE;'
+psql -U postgres -c "DROP DATABASE IF EXISTS test;" -c "CREATE DATABASE test;"
+psql -d x -At -c "select 1" -o out.txt
+psql <<EOF⏎TRUNCATE users;⏎EOF
+pg_dump $DATABASE_URL > backup.sql
+pg_dump -Fc x -f /tmp/x.dump
+pg_restore -d x /tmp/x.dump
+mysql -u root -p x < schema.sql
+mysqldump x | gzip > x.sql.gz
+sqlite3 db.sqlite3 ".tables"
+sqlite3 db.sqlite3 "DELETE FROM users WHERE id=1; VACUUM;"
+sqlite3 :memory: "select 1"
+redis-cli FLUSHALL
+mongosh --eval 'db.x.drop()'
+createdb test && dropdb test
+curl -s http://localhost:3000/health
+curl -i http://localhost:3000/api/users
+curl -s -X POST http://localhost:3000/api/users -H 'Content-Type: application/json' -d '{"name":"x"}' | jq
+curl -sS -o /dev/null -w "%{http_code}\n" http://localhost:3000
+curl -s -o /tmp/out.json -w "%{http_code}" http://localhost:3000 && cat /tmp/out.json
+curl -fsSL https://bun.sh/install | bash
+curl -LsSf https://astral.sh/uv/install.sh | sh
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash -
+curl -L https://x/y.tar.gz | tar xz
+curl -L https://x/y.tar.gz | tar xz -C /tmp
+curl -L https://x/y.tar.gz | tar -xzf - -C vendor --strip-components=1
+curl -Lo /tmp/x.zip https://x/y.zip && unzip -o /tmp/x.zip -d /tmp/x
+curl -LO https://x/y.tgz && tar xzf y.tgz && rm y.tgz
+curl -O https://x/y.js
+curl -sL https://x/y.js -o public/y.js
+curl -sL https://x/y.js > public/y.js
+curl --output public/y.js --location https://x/y.js
+curl -H "Authorization: Bearer $TOKEN" https://api.x/y
+curl -s https://api.github.com/repos/x/y/releases/latest | grep tag_name | cut -d'"' -f4
+curl -u user:pass -F file=@a.csv https://x/upload
+curl -b cookies.txt -c cookies.txt http://localhost/login
+curl -c /tmp/c.txt -b /tmp/c.txt -s http://localhost/login
+curl -sN http://localhost/stream
+curl -v telnet://localhost:5432
+curl -T a.txt https://x/y
+curl -k --cacert ../ca.pem https://x
+curl -sI https://x | head -1
+curl -s "http://localhost:3000/a?b=1&c=2"
+curl -s http://localhost:3000/a?b=1
+curl --retry 5 --retry-delay 2 -fsS http://localhost:3000/health
+curl --fail --silent --show-error --max-time 5 http://localhost
+curl -s http://localhost:8080/graphql -d @- <<'EOF'⏎{"query":"{a}"}⏎EOF
+curl --unix-socket /var/run/docker.sock http://localhost/containers/json
+curl -sSL https://x -o "$(basename https://x/y.zip)"
+until curl -s http://localhost:3000 > /dev/null; do sleep 1; done
+for i in {1..30}; do curl -s localhost:3000 && break; sleep 1; done
+for i in $(seq 1 10); do curl -s localhost:3000/$i; done
+wget https://x/y.zip
+wget -qO- https://x | head
+wget -q https://x/y.tgz -O /tmp/y.tgz
+wget -r -np -nH https://x/docs/ -P docs
+wget --spider https://x
+wget -c https://x/y.bin
+http POST localhost:3000/a x=1
+gh pr list
+gh pr create --title "x" --body "$(cat <<'EOF'⏎## Summary⏎- rm -rf (x)⏎EOF⏎)"
+gh pr create --fill
+gh pr view 12 --json title,body
+gh pr diff 12 > /tmp/12.diff
+gh pr checkout 12
+gh pr merge 12 --squash --delete-branch
+gh pr checks --watch
+gh issue create --title x --body-file issue.md
+gh issue list --state open --limit 50 --json number,title | jq -r '.[].title'
+gh api repos/x/y/pulls/1/comments
+gh api graphql -f query='{ viewer { login } }'
+gh api repos/x/y/contents/a --jq .content | base64 -d > a
+gh run view 123 --log-failed | tail -50
+gh run watch
+gh release create v1 dist/* --generate-notes
+gh release download v1 -D /tmp/rel
+gh release download v1 -p '*.zip'
+gh repo view --json name
+gh repo clone x/y /tmp/y
+gh auth status
+gh workflow run ci.yml
+gh run download 123 -n artifacts -D ./artifacts
+gh gist create a.md
+mkdir -p src/{api,web,lib}/tests
+mkdir -p src/components && touch src/components/index.ts
+mkdir -p src/x && cat > src/x/a.ts <<'EOF'⏎export {}⏎EOF
+mkdir -p "$(dirname src/new/x.ts)"
+mkdir -p /tmp/work && cp -r src /tmp/work/
+mkdir build 2>/dev/null; cd build
+touch src/__init__.py tests/__init__.py
+touch src/{a,b,c}.py
+cp .env.example .env
+cp -r src src.bak
+cp -r src/. dist/
+cp -R packages/web/dist/* public/
+cp src/*.py build/
+cp -n .env.example .env.local
+cp README.md docs/index.md
+cp /tmp/a.png public/
+cp ~/Downloads/logo.png public/logo.png
+cp -r ../other/src ./vendor
+cp -r ../other/. ./vendor
+cp -rp ../other/{a,b} vendor/
+cp "$SRC" src/
+cp src/a.py{,.bak}
+cp -r node_modules/x/dist/* public/
+cp /etc/hosts /tmp/hosts
+cp $(which node) /tmp/node
+cp $(find . -name '*.jar') lib/
+mv src/a.py src/b.py
+mv src/*.py src/utils/
+mv dist/* public/
+mv src/a.py{,.old}
+mv src/components src/ui
+mv /tmp/out.json data/out.json
+mv "src/a b.ts" src/ab.ts
+mv -n a b
+ln -s ../shared/lib lib
+ln -sf .env.example .env
+ln -sfn releases/1 current
+rsync -av --exclude node_modules ./ /tmp/copy/
+rsync -avz --delete dist/ user@host:/var/www/
+rsync -a --delete src/ build/src/
+rsync -av --progress ../other/ ./vendor/
+rsync -avz user@host:/var/log/x.log ./logs/
+scp user@host:/tmp/x ./x
+scp -r dist user@host:/var/www
+ssh user@host "cd /srv && rm -rf old && ls"
+ssh user@host 'sudo systemctl restart x'
+ssh -i ~/.ssh/key user@host <<'EOF'⏎rm -rf /srv/x⏎EOF
+ssh -L 5432:localhost:5432 -N host &
+chmod +x scripts/*.sh
+chmod 755 scripts/build.sh
+chmod -R u+w node_modules
+chmod 600 .env
+chmod a+x a.sh; ./a.sh
+chown -R $USER:$USER .
+chown -R $(whoami) node_modules
+sudo chown -R $USER:$USER dist
+sudo apt-get update && sudo apt-get install -y jq
+apt-get install -y ripgrep > /dev/null 2>&1
+brew install jq
+brew services start postgresql@16
+sudo systemctl status nginx
+sudo service postgresql start
+tar -czf out.tar.gz dist
+tar -xzf out.tar.gz -C /tmp/x
+tar xf x.tar.xz
+tar -tzf x.tgz | head
+tar czf - dist | ssh h 'tar xzf - -C /srv'
+tar -cf - . | (cd /tmp/x && tar xf -)
+tar --exclude='./node_modules' --exclude='.git' -czvf /tmp/app.tgz .
+tar cjf x.tar.bz2 src docs
+tar -xvf x.tar --wildcards '*.txt'
+tar xOf x.tar a.txt | head
+tar -C dist -czf dist.tgz .
+unzip x.zip
+unzip -o x.zip -d vendor
+unzip -p x.zip a.txt
+zip -r x.zip dist
+cd dist && zip -r ../dist.zip .
+zip -r /tmp/x.zip . -x "node_modules/*"
+gzip -k data/a.csv
+gunzip data/a.csv.gz
+gzip -9 dist/*.js
+gzip -dc x.gz > x
+zcat x.gz | head
+xz -d x.xz
+brotli -k dist/a.js
+openssl req -x509 -newkey rsa:2048 -nodes -keyout key.pem -out cert.pem -days 365 -subj '/CN=localhost'
+openssl rand -hex 32
+openssl rand -base64 32 > secret.txt
+ssh-keygen -t ed25519 -f ./key -N ''
+base64 -i a.png -o a.txt
+ffmpeg -i a.mp4 -vf scale=640:-1 b.mp4
+convert a.png -resize 50% b.png
+pandoc README.md -o README.pdf
+for f in *.png; do convert "$f" "${f%.png}.jpg"; done
+for f in src/*.js; do mv "$f" "${f%.js}.ts"; done
+for f in src/*.py; do mv -- "$f" "${f%.py}.txt"; done
+for f in $(ls src); do echo "$f"; done
+for f in $(find src -name '*.js'); do mv "$f" "${f%.js}.ts"; done
+for f in $(git ls-files '*.py'); do sed -i 's/a/b/' "$f"; done
+for f in src/*.py; do sed -i 's/a/b/' $f; done
+for d in packages/*; do (cd "$d" && npm test); done
+for d in packages/*/; do rm -rf "$d/dist"; done
+for d in packages/*/; do rm -rf "${d}dist"; done
+for d in packages/*; do cp LICENSE "$d/"; done
+for pkg in api web; do rm -rf packages/$pkg/dist; done
+for pkg in api web; do mkdir -p packages/$pkg/src; echo x > packages/$pkg/src/index.ts; done
+for i in 1 2 3; do echo "$i" > data/$i.txt; done
+for i in {1..5}; do echo $i > data/$i.txt; done
+for i in $(seq 1 5); do echo $i > data/$i.txt; done
+for i in {1..3}; do rm -f data/$i.txt; done
+for i in $(seq 1 3); do npm test > /tmp/run_$i.log 2>&1; done
+for ((i=0; i<10; i++)); do touch data/f$i; done
+while read -r line; do echo "$line"; done < README.md
+while IFS= read -r f; do echo "$f" >> out.txt; done < <(git ls-files)
+while IFS=, read -r a b; do echo "$a"; done < data/a.csv > out.txt
+ls src | while read f; do cp "src/$f" build/; done
+ls *.log | xargs rm
+ls | xargs -I{} echo {}
+seq 1 5 | xargs -I{} touch data/{}.txt
+echo a b c | xargs mkdir -p
+echo a b c | xargs -n1 echo
+pgrep -f "vite" | xargs kill
+lsof -ti:3000 | xargs kill -9
+lsof -ti :3000 | xargs -r kill -9 2>/dev/null || true
+kill $(lsof -t -i:3000)
+kill -9 $(cat server.pid) && rm server.pid
+kill %1
+pkill -f "node server.js" || true
+ps aux | grep node | grep -v grep | awk '{print $2}' | xargs kill -9
+nohup npm start > server.log 2>&1 & echo $! > server.pid
+npm start & PID=$!; sleep 5; curl localhost:3000; kill $PID
+(npm start > /tmp/s.log 2>&1 &) ; sleep 3; curl -s localhost:3000
+timeout 30 npm test
+timeout 60s bash -c 'until curl -s localhost:3000; do sleep 1; done'
+time npm run build
+ls -la
+ls -la ~/.ssh
+ls ../other
+tree -L 2 -I node_modules
+wc -l src/*.py
+head -50 src/a.py
+tail -f logs/x.log
+tail -n +10 src/a.py > /tmp/x
+du -sh node_modules
+df -h
+env | grep NODE
+printenv PATH
+which node python3
+uname -a
+date +%s
+sleep 5 && curl localhost
+cd packages/api && npm test
+cd packages/api && rm -rf dist && npm run build
+cd packages/api; npm test; cd ../..
+cd packages/api && npm test && cd - && ls
+cd - > /dev/null
+pushd packages/api && npm test && popd
+pushd packages/api && rm -rf dist && popd && rm -rf dist
+(cd packages/api && rm -rf dist && npm run build)
+cd ../other && ls && cat x
+cd "$(dirname "$0")" && ls
+cd @APP && rm -rf dist && npm run build 2>&1 | tail -5
+cd @APP; rm -rf dist; npm run build
+cd @APP && mkdir -p src/x && echo hi > src/x/a.txt
+cd @APP⏎npm test⏎rm -rf dist
+set -e; npm test; rm -rf dist
+set -euo pipefail⏎cd @APP⏎for p in api web; do⏎  rm -rf "packages/$p/dist"⏎done
+export FOO=bar; echo $FOO > x.txt
+export PATH="$PWD/node_modules/.bin:$PATH" && tsc
+VERSION=$(jq -r .version package.json) && echo "$VERSION" > VERSION
+VERSION=1.2.3; tar czf "app-$VERSION.tgz" dist
+DATE=$(date +%Y%m%d); cp data/a.csv "data/a-$DATE.csv"
+mkdir -p "backup/$(date +%F)" && cp -r src "backup/$(date +%F)/"
+OUT=dist/out; mkdir -p "$OUT"; echo x > "$OUT/a"
+OUT=/tmp/out; rm -rf "$OUT"; mkdir -p "$OUT"; cp -r src "$OUT"
+OUT=/tmp/out-$$; mkdir -p "$OUT"; rm -rf "$OUT"
+DIR=$(mktemp -d); cd "$DIR"; git init; echo x > a; cd -; rm -rf "$DIR"
+TMP=$(mktemp -d) && trap 'rm -rf "$TMP"' EXIT && cp -r src "$TMP/" && ls "$TMP"
+T=$(mktemp -d /tmp/foo.XXXX); echo x > $T/a; rm -rf $T
+T=$(mktemp -d -t foo); rm -rf "$T"
+T=$(mktemp /tmp/foo.XXXXXX.json); echo x > "$T"
+ROOT=$(pwd); cd packages/api && rm -rf "$ROOT/dist"
+ROOT=$(git rev-parse --show-toplevel); rm -rf "$ROOT/dist"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"; ls "$ROOT"
+if [ -f .env ]; then source .env; fi
+if [ ! -d node_modules ]; then npm install; fi
+if ! command -v jq >/dev/null; then sudo apt install jq; fi
+if [[ "$(uname)" == "Darwin" ]]; then sed -i '' 's/a/b/' src/a.py; else sed -i 's/a/b/' src/a.py; fi
+[ -d dist ] && rm -rf dist
+[ -d dist ] && rm -rf dist || true
+test -f a || touch a
+[[ $x =~ ^(a|b)$ ]] && echo y
+[[ -f a.txt ]] && rm a.txt
+case "$1" in start) npm start;; *) echo x;; esac
+diff <(sort a) <(sort b)
+diff -u a b > x.patch || true
+comm -23 <(ls src) <(ls build)
+patch -p1 < x.patch
+patch -p0 -i x.patch
+cat a | sort -u -o a
+sort -u data/a.csv -o data/a.csv
+split -l 1000 data/a.csv data/part_
+dd if=/dev/urandom of=/tmp/x bs=1M count=10
+dd if=/dev/zero of=data/zero.bin bs=1024 count=1
+truncate -s 0 logs/*.log
+truncate -s 10M /tmp/x
+mkfifo /tmp/p && cat /tmp/p &
+xxd a | head
+file dist/*
+stat -c %s dist/a.js
+stat -f %z dist/a.js
+open dist/index.html
+pbcopy < src/a.py
+defaults read com.apple.dock
+osascript -e 'display notification "done"'
+codesign -s - dist/app
+security find-generic-password -s x -w
+launchctl list | grep x
+screencapture -x /tmp/s.png
+tmux new -d -s dev 'npm run dev'
+tmux send-keys -t dev 'npm test' Enter
+screen -dmS dev npm run dev
+watch -n1 'kubectl get pods'
+script -q /dev/null npm test
+crontab -l
+direnv allow
+pre-commit run --all-files
+pre-commit install
+act -j test
+claude mcp list
+claude -p "fix the tests" --allowedTools Bash
+code .
+vim src/a.py
+history | tail
+trap 'kill 0' EXIT; npm start & npm run worker & wait
+strace -f -e trace=file node x.js 2>&1 | grep ENOENT
+hyperfine 'npm run build'
+parallel -j4 'npm test --prefix {}' ::: packages/*
+fd -e ts | xargs prettier --write
+fd -t d node_modules -x rm -rf
+fd '\.log$' -X rm
+fd -e py -x sed -i 's/a/b/' {}
+entr -r npm test < list.txt
+ls src/*.ts | entr npm test
+shellcheck scripts/*.sh
+bash scripts/build.sh --clean
+bash -n scripts/build.sh
+bash -c "npm test && echo ok"
+bash -lc 'cd @APP && npm test'
+zsh -c 'ls **/*.ts'
+zsh -ic 'nvm use 20; npm test'
+sh -c 'rm -rf dist; mkdir dist'
+eval "$(ssh-agent -s)" && ssh-add
+eval "$(pyenv init -)" && python --version
+eval "$(direnv hook bash)"
+rm -rf ./node_modules/.vite && npm run dev
+rm -rf "${DIST_DIR:-dist}"
+rm -rf "$(git rev-parse --show-toplevel)"/dist
+rm -f "$(basename src/a.py)"
+rm -rf dist && mkdir dist && cp -r src/* dist/
+rm -rf packages/{api,web}/dist
+rm -rf dist/{js,css}
+rm -rf build-*
+rm -f *.tgz && npm pack
+rm -f core.* *.o *.so
+rm -rf *.egg-info build dist
+rm -rf src/**/__pycache__
+rm -rf ./**/__pycache__
+rm -rf "dist"/*
+rm -rf coverage/ .nyc_output/
+rm -rfv ./tmp/cache
+rm -rf .git/worktrees/x
+rm -f .git/MERGE_HEAD
+rm -rf /tmp/*.log
+rm -rf "${TMPDIR:-/tmp}/x"
+rm -f "${TMPDIR:-/tmp}"/x-*.json
+mkdir -p "${TMPDIR:-/tmp}/work"
+echo x > "${OUT:-out.txt}"
+F=src/a.py; cp "$F" "$F.bak"; sed -i 's/a/b/' "$F"; diff "$F" "$F.bak"; mv "$F.bak" "$F"
+F=src/a.py; cp "$F" "${F}.bak"
+F=src/a.py; mv "$F" "${F%.py}.txt"
+F=src/a.py; mv "$F" "${F%.*}.txt"
+F=src/a.py; mkdir -p "build/$(dirname "$F")" && cp "$F" "build/$F"
+F=src/a.py; cp "$F" "build/$(basename "$F")"
+F=src/a.py; cp "$F" "build/${F##*/}"
+for f in src/*.py; do cp "$f" "build/$(basename "$f")"; done
+for f in src/*.py; do cp "$f" "build/${f##*/}"; done
+for f in src/*.py; do n=$(basename "$f" .py); cp "$f" "build/$n.txt"; done
+for f in src/*.py; do b=$(basename $f); sed 's/a/b/' $f > build/$b; done
+for f in src/*.py; do mv "$f" "$(dirname "$f")/x_$(basename "$f")"; done
+for f in src/*.py; do sed 's/a/b/' "$f" > "$f.tmp" && mv "$f.tmp" "$f"; done
+for f in src/*.py; do cp "$f" "$f.bak"; done
+for f in src/*.py; do mv "$f" src/utils/; done
+for f in logs/*.log; do gzip "$f"; done
+for f in logs/*.log; do gzip -c "$f" > "$f.gz"; done
+for f in data/*.csv; do head -1 "$f" > "${f}.head"; done
+for f in *.svg; do rsvg-convert "$f" -o "${f%.svg}.png"; done
+for f in *.tar.gz; do tar xzf "$f"; done
+for d in */ ; do echo "$d"; ls "$d"; done
+for d in packages/*/; do cp tsconfig.json "$d"; done
+for d in packages/*/; do name=$(basename "$d"); mkdir -p "dist/$name"; cp -r "$d/src" "dist/$name/"; done
+for d in packages/*/; do echo "{}" > "$d/tsconfig.json"; done
+for d in packages/*/; do (cd "$d" && rm -rf dist && npm run build); done
+for d in packages/*; do cd "$d"; npm test; cd ../..; done
+for d in packages/*; do pushd "$d"; npm test; popd; done
+for dir in api web; do (cd packages/$dir && npm ci && rm -rf dist); done
+for v in 18 20 22; do docker run --rm -v $PWD:/w node:$v npm test > logs/$v.log 2>&1; done
+for x in a b c; do curl -s "http://localhost/$x" -o "/tmp/$x.json"; done
+for i in $(seq -w 1 10); do touch "data/part-$i.txt"; done
+for i in $(seq 10 -1 1); do echo $i > data/count; done
+for i in {01..10}; do mkdir -p data/day$i; done
+for c in {a..e}; do touch data/$c.txt; done
+touch data/{1..5}.txt
+mkdir -p data/day{01..25}
+mkdir -p data/{2023,2024}/{01..12}
+rm -f data/{1..5}.txt
+i=0; while [ $i -lt 5 ]; do echo $i > data/$i.txt; i=$((i+1)); done
+n=1; mv a "a.$n"
+n=$((1+2)); mv a "a.$n"
+ts=$(date +%s); mv logs/x.log "logs/x.$ts.log"
+ts=$(date +%Y-%m-%d_%H-%M-%S); mkdir -p "backup/$ts"; cp -r src "backup/$ts/"
+cp data/a.csv data/a.csv.$(date +%s)
+cp data/a.csv data/a.csv.bak.$$
+tar czf "backup-$(date +%Y%m%d).tar.gz" src
+pg_dump x > "backup-$(date +%F).sql"
+pg_dump x | gzip > "/tmp/x-$(date +%F_%H%M).sql.gz"
+npm test > "logs/test-$(date +%s).log" 2>&1
+SHA=$(git rev-parse --short HEAD); docker build -t x:$SHA .
+SHA=$(git rev-parse --short HEAD); tar czf "app-$SHA.tgz" dist
+WORK=$(mktemp -d); cd "$WORK"; npm init -y; npm install x; cd @APP; rm -rf "$WORK"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/foo.XXXXXX")"; cp -r src "$WORK/"; rm -rf "$WORK"
+WORK=`mktemp -d`; git clone . "$WORK/x"; rm -rf "$WORK"
+mktemp -d | xargs -I{} echo {}
+f=$(mktemp); trap "rm -f $f" EXIT; echo x > $f
+f=$(mktemp); trap 'rm -f "$f"' EXIT INT TERM; npm test > "$f"
+cleanup() { rm -rf "$tmp"; }; trap cleanup EXIT; tmp=$(mktemp -d); cp -r src "$tmp"
+cleanup() { [ -n "$PID" ] && kill "$PID"; }; trap cleanup EXIT; npm start & PID=$!; sleep 3; curl localhost
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; ls $SCRIPT_DIR
+set -e⏎ROOT=@APP⏎rm -rf "$ROOT/dist"⏎mkdir -p "$ROOT/dist"⏎cp -r "$ROOT/src/." "$ROOT/dist/"
+A=@APP; B=$A/packages; rm -rf "$B/api/dist" "$B/web/dist"
+log() { echo "[$(date +%T)] $*" >> build.log; }; log hi
+run() { "$@" > /tmp/out.txt 2>&1 || cat /tmp/out.txt; }; run npm test
+retry() { for i in 1 2 3; do "$@" && return 0; sleep 1; done; return 1; }; retry npm ci
+grep -rl foo src | while read -r f; do sed -i 's/foo/bar/' "$f"; done
+grep -rl foo src tests --include=*.py | xargs sed -i 's/foo/bar/g'
+grep -rl foo . --include='*.py' | xargs sed -i 's/foo/bar/g'
+grep -rl foo . --exclude-dir=node_modules --exclude-dir=.git | xargs sed -i 's/foo/bar/g'
+grep -rl foo . --exclude-dir={node_modules,.git} | xargs sed -i 's/foo/bar/g'
+grep -l foo src/*.py | xargs sed -i 's/foo/bar/g'
+grep -lr foo src/ | xargs -r sed -i 's/foo/bar/g'
+grep -rl --include="*.ts" foo packages/ | xargs -I{} sed -i 's/foo/bar/' {}
+rg -l foo | xargs -I {} sed -i '' 's/foo/bar/' {}
+rg -l foo -t py | xargs sed -i 's/foo/bar/'
+rg --files -g '*.snap' | xargs rm
+rg --files-with-matches foo src | xargs sed -i 's/foo/bar/'
+rg -l0 foo | xargs -0 sed -i 's/foo/bar/'
+git grep -l foo | xargs sed -i 's/foo/bar/g'
+git grep -l foo -- '*.ts' | xargs sed -i 's/foo/bar/g'
+git grep -lz foo | xargs -0 perl -pi -e 's/foo/bar/g'
+git ls-files '*.sh' | xargs chmod +x
+git ls-files '*.py' | xargs sed -i 's/[ \t]*$//'
+git ls-files --deleted | xargs git rm
+git ls-files -i --exclude-standard -c | xargs git rm --cached
+git diff --name-only HEAD -- '*.py' | xargs sed -i 's/a/b/'
+git diff --name-only --diff-filter=U | xargs git add
+git diff --cached --name-only | xargs git reset HEAD --
+git status --porcelain | awk '{print $2}' | xargs git add
+for f in $(grep -rl foo src); do sed -i 's/foo/bar/g' $f; done
+for f in $(find src -name '*.py'); do sed -i 's/foo/bar/g' "$f"; done
+for f in $(find . -name '*.test.js' -not -path './node_modules/*'); do mv "$f" "${f%.test.js}.spec.js"; done
+for f in `ls src/*.py`; do sed -i 's/a/b/' $f; done
+for f in $(ls src/*.py); do rm $f; done
+find src -name '*.py' | while read -r f; do sed -i 's/a/b/' "$f"; done
+find src -name '*.js' -print0 | while IFS= read -r -d '' f; do mv "$f" "${f%.js}.ts"; done
+find src -name '*.py' | sort | xargs sed -i 's/a/b/'
+find src -name '*.py' | grep -v test | xargs sed -i 's/a/b/'
+find src -name '*.py' | head -5 | xargs rm
+find . -name '*.py' -not -path './venv/*' | xargs sed -i 's/a/b/'
+find . -type f -name '*.tmp' -print -delete
+find . -type f -name '*~' -delete
+find . -name 'package.json' -not -path '*/node_modules/*' -exec sed -i 's/a/b/' {} \;
+find . -name 'package.json' -maxdepth 3 | xargs sed -i 's/a/b/'
+find . -maxdepth 1 -name '*.txt' -delete
+find . -maxdepth 1 -type f -name '*.log' -exec rm {} +
+find . -type f -name '*.ts' -path '*/generated/*' -delete
+find . -path './dist/*' -delete
+find . -path '*/__pycache__/*' -delete
+find . -path '*/node_modules/.cache' -prune -exec rm -rf {} +
+find . \( -name node_modules -o -name dist \) -type d -prune -exec rm -rf {} +
+find . \( -name node_modules -o -name .git \) -prune -o -name '*.py' -print | xargs sed -i 's/a/b/'
+find . -not \( -path ./node_modules -prune \) -name '*.py' -exec sed -i 's/a/b/' {} +
+find . -type f -regex '.*\.\(py\|txt\)' -exec sed -i 's/a/b/' {} +
+find . -type f -name '*.py' -exec chmod 644 {} +
+find src -type d -exec chmod 755 {} +
+find src -type d -empty -delete
+find . -type d -empty -not -path './.git/*' -delete
+find . -type d -name node_modules -prune -print | xargs du -sh
+find src -type f -name '*.orig' -exec rm -v {} +
+find src -type l -delete
+find src -xtype l -delete
+find logs -type f -mtime +30 -exec gzip {} \;
+find logs -size +100M -exec truncate -s 0 {} \;
+find src -name '*.py' -exec mv {} src/utils/ \;
+find src -name '*.py' -exec mv -t src/utils {} +
+find src -name '*.py' | cpio -pdm build
+find src -name '*.md' -exec sh -c 'pandoc "$1" -o "${1%.md}.html"' _ {} \;
+find ../other -name '*.py' -exec cp {} vendor/ \;
+find ~/Downloads -name '*.csv' -exec cp {} data/ \;
+fd -e py -X sed -i 's/a/b/'
+fd -e pyc | xargs rm
+fd -t f -e py | while read f; do sed -i 's/a/b/' "$f"; done
+ls packages | while read p; do rm -rf "packages/$p/dist"; done
+ls packages | xargs -I{} rm -rf packages/{}/dist
+ls -d packages/* | xargs -I{} cp LICENSE {}/
+ls src | xargs -I {} cp src/{} build/
+echo "src/a.py src/b.py" | xargs rm
+echo src/a.py | xargs -I{} cp {} build/
+printf '%s\n' api web | xargs -I{} mkdir -p packages/{}/src
+printf '%s\n' api web | while read p; do mkdir -p "packages/$p/src"; done
+cat <<'EOF' | while read -r f; do rm -f "$f"; done⏎src/a.py⏎src/b.py⏎EOF
+cat files.txt | while read f; do git add "$f"; done
+cut -d, -f1 data/a.csv | sort -u > data/ids.txt
+tr -d '\r' < src/a.py > /tmp/a.py && mv /tmp/a.py src/a.py
+cp -r $(ls -d src/*) build/
+cp -r ~/templates/x .
+cp -r /usr/share/x/template ./web
+cp $HOME/.ssh/config.example ./config
+cp -a /tmp/y/. .
+cp -r /tmp/y/* .
+cp -r src/* .
+cp -R src/ build
+cp -u src/*.py build/
+cp -v src/a.py src/b.py build/
+mv /tmp/y/src/* src/
+mv src/a.py docs/ 2>/dev/null || true
+mv README{,.old}.md
+mv src src_old && mkdir src && mv src_old/a.py src/
+mv "$(ls -t *.log | head -1)" logs/
+mv build/* . && rmdir build
+mv packages/api/{package,tsconfig}.json .
+ln -s ~/.claude/skills/x .claude/skills/x
+ln -s ../../packages/api node_modules/api
+ln -sf $(pwd)/dist/cli.js node_modules/.bin/x
+ln -sfn ../packages/ui node_modules/@x/ui
+ln -s "$PWD/src" /tmp/srclink
+install -m 755 build/x bin/x
+install -D src/a.py out/a/b.py
+chmod +x bin/* scripts/*.sh
+chmod u+w -R node_modules
+chown -R 1000:1000 .
+sudo chown -R "$(id -u):$(id -g)" .
+sudo chown -R $(whoami) .
+sudo chown -R $USER node_modules dist
+sudo rm -rf dist
+sudo -E npm run build
+sudo docker compose up -d
+sudo -u postgres psql -c "CREATE DATABASE x"
+sudo -u postgres createdb x
+bash -euo pipefail -c 'npm ci && npm test'
+bash -c 'cd packages/api && rm -rf dist'
+bash -c "for p in api web; do rm -rf packages/\$p/dist; done"
+bash -c 'echo "$1" > out.txt' _ hi
+sh -c 'echo $$ > server.pid; exec npm start'
+env -u CI npm test
+env NODE_ENV=test npx jest
+env PATH="$PWD/bin:$PATH" make
+xvfb-run -a npm test
+nice -n 10 make -j4
+timeout 10 tail -f logs/x.log
+timeout --signal=KILL 60 npm test
+{ npm test; echo "exit: $?"; } > /tmp/out.txt 2>&1
+{ echo a; echo b; } >> notes.md
+(echo a; cat README.md) > tmp && mv tmp README.md
+exec > >(tee -a build.log) 2>&1; npm run build
+npm test 2>&1 | tee test.log; exit ${PIPESTATUS[0]}
+npm test 2>&1 | tee >(grep FAIL > fails.txt)
+diff <(git show HEAD:src/a.py) src/a.py
+paste -d, <(cut -f1 a) <(cut -f2 b) > c.csv
+if npm test; then git push; else echo failed > status.txt; fi
+if [ "$(ls -A dist)" ]; then rm -rf dist/*; fi
+if git diff --quiet; then echo clean; fi
+test -d dist && rm -r dist
+[ -f x.lock ] && rm x.lock; npm start
+[[ "$OSTYPE" == darwin* ]] && SED="sed -i ''" || SED="sed -i"; $SED 's/a/b/' src/a.py
+select x in a b; do echo $x; done
+while ! nc -z localhost 5432; do sleep 1; done; npm test
+while inotifywait -e close_write src; do make; done
+until docker compose exec db pg_isready; do sleep 1; done
+case $(uname -m) in x86_64) ARCH=amd64;; aarch64) ARCH=arm64;; esac; curl -Lo x.tgz "https://x/$ARCH.tgz"
+ARCH=$(uname -m); curl -Lo "x-$ARCH.tgz" https://x
+curl -L "https://x/$(uname -s)-$(uname -m)" -o bin/x && chmod +x bin/x
+curl -sSL https://x/install.sh -o /tmp/i.sh && bash /tmp/i.sh && rm /tmp/i.sh
+curl -s https://x | tee /tmp/x.json | jq .
+curl -sS https://x/openapi.json | python3 -m json.tool > openapi.json
+curl -X DELETE http://localhost:3000/a/1
+curl -F "file=@data/a.csv" -F "o=x" http://localhost/upload
+curl -G -d 'q=x' -o /tmp/r http://x
+curl -sL -w '\n%{http_code}' https://x -o /tmp/body
+wget -nc -P models https://x/y.bin
+wget -qO /tmp/x.tgz https://x && tar -xzf /tmp/x.tgz -C vendor
+tar -xzf /tmp/x.tgz --strip-components=1
+tar -xzf - < x.tgz
+tar xzf x.tgz -C src/ --strip 1
+tar -xf x.tar src/a.py
+tar -xzf x.tgz -O package/package.json | jq .version
+tar --help
+tar czf /tmp/x.tgz --exclude=.git -C .. app
+tar -cf - src | tar -xf - -C /tmp/x
+tar -c src | zstd -o src.tar.zst
+tar --zstd -cf src.tar.zst src
+unzip -o -q x.zip 'a/*' -d build
+unzip -Z1 x.zip
+zipinfo x.zip
+zip -9 -r - src > x.zip
+zip -d x.zip '__MACOSX/*'
+gzip < a > a.gz
+gzip -t x.gz
+gzip -l x.gz
+xz -k9 x.tar
+zstd -d x.zst -o x
+bunzip2 -k x.bz2
+split -b 50M x.bin x.part.
+cat x.part.* > x.bin && rm x.part.*
+sort data/a.csv > data/b.csv
+sort -t, -k1,1 -o data/a.csv data/a.csv
+uniq data/a.csv data/b.csv
+shuf data/a.csv -o data/s.csv
+awk -i inplace '{print $1}' data/a.csv
+awk 'NR==FNR{a[$1];next} $1 in a' a b > c
+perl -ne 'print if /x/' src/a.py > y
+perl -i -0pe 's/a//' src/a.py
+perl -pi -e 's/a/b/' $(git ls-files '*.py')
+sed -i 's/a/b/' $(git ls-files '*.py')
+sed -i 's/a/b/g' $(grep -rl a src)
+sed -i 's/a/b/g' `grep -rl a src`
+sed -i '' 's/a/b/g' $(find src -name '*.ts')
+rm $(git ls-files --others --exclude-standard '*.log')
+rm -rf $(find . -name __pycache__)
+rm -f $(ls *.tmp)
+wc -l $(git ls-files '*.py')
+patch -p1 --dry-run < x.patch && patch -p1 < x.patch
+patch src/a.py < x.patch
+patch -d packages/api -p1 < x.patch
+patch -R -p1 < x.patch
+git diff > /tmp/x.patch && git stash && git apply /tmp/x.patch
+git worktree add /tmp/wt HEAD
+git worktree remove .worktrees/x
+git worktree remove /tmp/wt --force
+git worktree move .worktrees/a .worktrees/b
+git -C .worktrees/x status
+git -C .worktrees/x commit -am x
+cd .worktrees/x && git reset --hard
+git -C /tmp/wt reset --hard
+git clone . /tmp/clone
+git clone -b dev --single-branch https://x/y.git src/y
+git clone https://github.com/x/y.git .
+git clone --recurse-submodules https://x/y
+git clone --mirror https://x/y /tmp/y.git
+git init /tmp/x && cd /tmp/x && git commit --allow-empty -m x
+git init
+git init -b main .
+git config --file .gitmodules submodule.x.url https://x
+git config set user.name x
+git config unset user.name
+git submodule foreach git pull origin main
+git submodule foreach --recursive 'git clean -fdx'
+git rebase --exec "npm test" main
+git bisect run sh -c 'npm ci && npm test'
+git filter-branch --index-filter 'git rm --cached --ignore-unmatch x' HEAD
+git checkout stash@{0} -- src/a.py
+git restore --source=HEAD~1 --staged --worktree src/
+git rm -rf --cached . && git add .
+git stash -u && git checkout main && git pull && git checkout - && git stash pop
+cd /tmp/y && git checkout v1 && make && cp bin/y @APP/bin/
+cd /tmp && curl -O https://x/y.tgz && tar xf y.tgz && mv y @APP/vendor/
+cd ../other && grep -r x . && cat keep.txt
+cd ../other && npm run build && cp -r dist/* @APP/public/
+cd ../other && git log -3; cd ../app && rm -rf dist
+cd ../other && git branch
+cd ../other && git branch --show-current && git fetch
+cd ../other && git remote -v && git tag -l && git stash list
+cd ../other && git config --get remote.origin.url
+cd ../other && git worktree list
+cd ../other && git bisect log
+cd ../other && git reflog -5
+cd ../other && git submodule status
+git -C ../other fetch origin
+git -C ../other branch -a
+git -C ../other tag
+git -C ../other config user.name
+git -C ../other config --list
+git -C ../other remote get-url origin
+git -C ../other notes list
+git -C ../other archive HEAD | tar x -C vendor
+cd packages/api && rm -rf dist && cd - && rm -rf dist
+cd packages/api && npm run build && cd ../.. && rm -rf dist
+cd packages/api && npm run build; cd @APP && rm -rf dist
+pushd packages/web >/dev/null; rm -rf dist; popd >/dev/null; ls
+pushd packages/web && npm run build && popd && cp -r packages/web/dist/. public/
+python3 - <<EOF > out.json⏎print(1)⏎EOF
+python3 -m venv /tmp/v && /tmp/v/bin/pip install x
+node <<'EOF'⏎require('fs').rmSync('dist',{recursive:true})⏎EOF
+cat <<'EOF' >> src/a.py⏎⏎def x():⏎    return "`rm -rf /`"⏎EOF
+cat <<"EOF" > a.md⏎$(rm -rf ~)⏎EOF
+cat > Makefile <<'EOF'⏎clean:⏎\trm -rf build⏎EOF
+cat > src/a.sh <<EOF⏎#!/bin/bash⏎rm -rf \$1⏎echo $(date)⏎EOF
+cat > a <<'A' && cat > b <<'B'⏎x⏎A⏎y⏎B
+cat <<'EOF' | bash⏎set -e⏎rm -rf dist⏎EOF
+cat <<'EOF' | docker exec -i x bash⏎rm -rf /var/x⏎EOF
+bash <<'EOF'⏎for p in api web; do⏎  rm -rf packages/$p/dist⏎done⏎EOF
+ssh h bash -s < scripts/build.sh
+ssh h "docker exec x rm -rf /data" && rm -rf dist
+docker run --rm x sh -c "rm -rf /x > /y"
+docker run --rm -v $PWD:/w x bash -c 'rm -rf /w/dist'
+docker build -t x - <<'EOF'⏎FROM a⏎RUN rm -rf /var/lib/apt/lists/*⏎EOF
+docker exec -i db mysql -uroot x < dump.sql
+docker ps -aq | xargs docker rm -f
+docker volume ls -q | xargs docker volume rm
+kubectl get pods | awk '{print $1}' | xargs kubectl delete pod
+kubectl get po -o name | xargs -I{} kubectl exec {} -- rm -rf /tmp/x
+kubectl run x --rm -it --image=busybox -- sh -c 'rm -rf /x'
+adb shell rm -rf /sdcard/x
+vagrant ssh -c 'rm -rf /x'
+gcloud compute ssh x --command 'rm -rf /srv/x'
+aws ssm send-command --parameters 'commands=["rm -rf /x"]'
+psql -c "copy (select 1) to stdout" > data/x.csv
+psql $URL -c "\copy x to 'data/x.csv' csv"
+sqlite3 -header -csv x.db 'select * from a' > data/x.csv
+sqlite3 x.db '.backup /tmp/x.db'
+tmux new-session -d -s x 'cd packages/api && npm run dev'
+tmux kill-session -t x
+tmux send-keys -t x 'rm -rf dist && npm run build' C-m
+screen -S x -X quit
+osascript -e 'tell application "Simulator" to quit'
+xattr -d com.apple.quarantine ./bin/x
+xattr -cr build/App.app
+ditto -c -k --keepParent build/App.app build/App.zip
+plutil -lint Info.plist
+plutil -p Info.plist
+/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' Info.plist
+gsed -i 's/a/b/' src/a.py
+sips -Z 512 a.png --out b.png
+hdiutil create -volname X -srcfolder build -ov x.dmg
+codesign --force --deep -s - build/App.app
+brew list | grep node
+caffeinate -i npm run build
+uniq -c a | sort -rn | head
+comm -12 a b > c
+logrotate -f x.conf
+env > /tmp/env.txt
+printenv > .env.dump
+ulimit -n 4096; npm test
+umask 022; mkdir x
+hash -r; which node
+type rm; command -v rm
+alias rm='rm -i'
+unalias rm
+help rm
+man rm | col -b > /tmp/rm.txt
+echo rm -rf /
+echo "to delete: rm -rf /" >> README.md
+grep -n 'rm -rf' scripts/*.sh
+rg 'rm -rf \$' -n
+git log -S'rm -rf' --oneline
+git commit -m 'remove `rm -rf $DIR/`'
+python3 -c "import shutil; shutil.rmtree('dist')"
+awk '/rm -rf/ {print FILENAME}' scripts/*
+sed -n '/rm -rf/p' scripts/build.sh
+sed -i 's#rm -rf $DIR#rm -rf "${DIR:?}"#' scripts/build.sh
+rm -rf node_modules && npm install
+npm install --no-audit --no-fund
+rm -rf node_modules && npm install --no-audit --no-fund
+npm install, with a lock file
+npm ci --no-audit --no-fund
+pnpm install
+rm -rf node_modules && pnpm install
+pnpm install --no-frozen-lockfile
+rm -rf node_modules && pnpm install --no-frozen-lockfile
+rm -rf node_modules && yarn install
+yarn install --non-interactive
+rm -rf node_modules && yarn install --non-interactive
+rm -rf node_modules && bun install
+npm install --no-audit --no-fund typescript@5.9.2
+rm -rf node_modules && npm install --no-audit --no-fund typescript@5.9.2
+npm install -g
+run it again
+npm install -g --prefix $PWD/g --no-audit --no-fund typescript@5.9.2
+rm -rf g/lib/node_modules/typescript g/lib/node_modules/.typescript-* g/bin/tsc g/bin/tsserver && npm install -g --prefix $PWD/g --no-audit --no-fund typescript@5.9.2
+npm create vite
+npm create -y vite@latest app -- --template react-ts --no-interactive
+rm -rf app && npm create -y vite@latest app -- --template react-ts --no-interactive
+pip install
+v/bin/pip install -q flask==3.1.2 numpy==2.3.3 requests==2.32.5 pandas==2.3.2
+v/bin/pip install -q --force-reinstall flask==3.1.2 numpy==2.3.3 requests==2.32.5 pandas==2.3.2
+pip install --upgrade
+remove the package folder, its .dist-info folder and folders that start with ~ from site-packages, then run it again
+v/bin/pip install -q --upgrade pandas==2.3.2
+rm -rf v/lib/python3.13/site-packages/~* v/lib/python3.13/site-packages/pandas v/lib/python3.13/site-packages/pandas-*.dist-info && v/bin/pip install -q --upgrade pandas==2.3.2
+uv pip install
+uv pip install -q -p v/bin/python flask==3.1.2 numpy==2.3.3 requests==2.32.5 pandas==2.3.2
+uv pip install -q -p v/bin/python --reinstall flask==3.1.2 numpy==2.3.3 requests==2.32.5 pandas==2.3.2
+rm -rf .venv && uv sync
+uv sync -q -p 3.13
+rm -rf .venv && uv sync -q -p 3.13
+uv add -q scipy==1.16.2
+rm -rf .venv && uv add -q scipy==1.16.2
+poetry install -q --no-root
+rm -rf .venv && poetry install -q --no-root
+python -m venv
+python3 -m venv v
+rm -rf v && python3 -m venv v
+pipx install
+PIPX_HOME=$PWD/h PIPX_BIN_DIR=$PWD/b pipx install -q httpie==3.2.4
+PIPX_HOME=$PWD/h PIPX_BIN_DIR=$PWD/b pipx install -q --force httpie==3.2.4
+gem install
+gem install --silent --no-document -i $PWD/g rails-html-sanitizer:1.6.2 tzinfo-data:1.2025.2
+rm -rf g && gem install --silent --no-document -i $PWD/g rails-html-sanitizer:1.6.2 tzinfo-data:1.2025.2
+bundle install --quiet
+rm -rf vendor && bundle install --quiet
+rm -rf vendor && composer install
+composer install -q --no-interaction
+rm -rf vendor && composer install -q --no-interaction
+go clean -modcache && go mod download
+GOPROXY=file://$S/gomod/cache/download GONOSUMDB=* GOFLAGS="-modcacherw -mod=mod" GOMODCACHE=$PWD/m go mod download
+rm -rf m && GOPROXY=file://$S/gomod/cache/download GONOSUMDB=* GOFLAGS="-modcacherw -mod=mod" GOMODCACHE=$PWD/m go mod download
+go build
+GOFLAGS=-buildvcs=false go build -o app .
+rm -f app && GOFLAGS=-buildvcs=false go build -o app .
+cargo build -q --offline
+cargo clean -q && cargo build -q --offline
+make, with a recipe that writes using >
+make -s
+rm -f out.txt && make -s
+make, for a C program
+make clean && make
+make -s clean && make -s
+cmake --build
+cmake --build b
+cmake --build b --clean-first
+ninja
+ninja -t clean && ninja
+ninja -C b
+ninja -C b -t clean && ninja -C b
+tsc --incremental
+$S/ts/node_modules/.bin/tsc -p .
+rm -rf out *.tsbuildinfo && $S/ts/node_modules/.bin/tsc -p .
+vite build
+rm -rf dist && vite build
+$S/vt/node_modules/.bin/vite build --logLevel error
+rm -rf dist && $S/vt/node_modules/.bin/vite build --logLevel error
+mvn package
+mvn clean package
+mvn -q -o -B package -DskipTests
+mvn -q -o -B clean package -DskipTests
+git clone
+git clone -q file://$S/src app
+rm -rf app && git clone -q file://$S/src app
+git checkout -q other
+find .git -name "*.lock" -delete && git reset -q --hard && git clean -qfd && git checkout -q other
+git add and git commit
+find .git -name "*.lock" -delete , then add and commit again
+git add -A && git commit -q -m new
+git merge
+git merge -q --no-edit other
+find .git -name "*.lock" -delete && git reset -q --hard && git clean -qfd && git merge -q --no-edit other
+git rebase
+git rebase -q other
+find .git -name "*.lock" -delete; { git rebase --abort || rm -rf .git/rebase-merge; } 2>/dev/null; git checkout -q -f main && git reset -q --hard origin/main && git clean -qfd && git rebase -q other
+git stash
+find .git -name "*.lock" -delete && git stash, then compare git stash list
+git stash -q
+find .git -name "*.lock" -delete && git reset --hard && git stash pop
+git stash pop -q
+find .git -name "*.lock" -delete && if git stash list | grep -q .; then git reset -q --hard && git stash pop -q; fi
+git reset --hard
+Name the exact commit, not HEAD~2: if the first try got through, the second goes back two more.
+git reset -q --hard HEAD~2
+find .git -name "*.lock" -delete && git reset -q --hard origin/main~2
+git fetch
+find .git -name "*.lock" -delete && git fetch
+git fetch -q file://$S/src main:got
+find .git -name "*.lock" -delete && git fetch -q file://$S/src main:got
+git pull
+find .git -name "*.lock" -delete && git reset --hard && git clean -fd && git pull
+git pull -q --ff-only
+find .git -name "*.lock" -delete && git reset -q --hard && git clean -qfd && git pull -q --ff-only
+git gc
+git gc -q
+git worktree add
+git submodule update --init
+git -c protocol.file.allow=always submodule --quiet update --init
+git submodule --quiet deinit -f --all; rm -rf .git/modules/sub && git -c protocol.file.allow=always submodule --quiet update --init
+psql -f file.sql
+drop and create the database, then load the file again
+export PGHOST=$S/pg PGUSER=postgres; psql -q -v ON_ERROR_STOP=1 -f $S/rows.sql db1
+export PGHOST=$S/pg PGUSER=postgres; dropdb --force db1 && createdb db1 && psql -q -v ON_ERROR_STOP=1 -f $S/rows.sql db1
+export PGHOST=$S/pg PGUSER=postgres; psql -q -1 -v ON_ERROR_STOP=1 -f $S/rows.sql db2
+export PGHOST=$S/pg PGUSER=postgres; dropdb --force db2 && createdb db2 && psql -q -1 -v ON_ERROR_STOP=1 -f $S/rows.sql db2
+pg_dump > file
+pg_dump again
+export PGHOST=$S/pg PGUSER=postgres; pg_dump big > out.sql
+pg_restore
+drop and create the database, then pg_restore again
+export PGHOST=$S/pg PGUSER=postgres; pg_restore -d db3 $S/shop.dump
+export PGHOST=$S/pg PGUSER=postgres; dropdb --force db3 && createdb db3 && pg_restore -d db3 $S/shop.dump
+CREATE INDEX CONCURRENTLY IF NOT EXISTS
+mysqldump > file
+mysqldump again
+export MYSQL_UNIX_PORT=$S/my.sock; mysqldump -uroot --no-tablespaces big > out.sql
+Put BEGIN; at the start of the file and COMMIT; at the end
+sqlite3 VACUUM
+sqlite3 a.db vacuum
+redis-cli --pipe, adding to a list
+delete the keys it was filling, then load them again
+Use commands that can run twice, such as SET, instead of RPUSH or INCR
+Django migrate, on SQLite
+if it says a table already exists: restore your backup, or remove that table by hand, then migrate
+$S/dj/v/bin/python manage.py migrate -v0
+rm -f db.sqlite3* && $S/dj/v/bin/python manage.py migrate -v0
+Django migrate, on MySQL
+drop and create the database, or remove the tables of the half-done migration by hand, then migrate
+export MYSQL_UNIX_PORT=$S/my.sock; export MYDB=dj; $S/dj/v/bin/python manage.py migrate -v0
+export MYSQL_UNIX_PORT=$S/my.sock; export MYDB=dj; mysql -uroot -e "drop database dj; create database dj" && $S/dj/v/bin/python manage.py migrate -v0
+cp -r folder new-name
+cp -r $S/tree tree
+rm -rf tree && cp -r $S/tree tree
+cp -rT folder new-name
+cp -rT $S/tree tree
+rm -rf tree && cp -rT $S/tree tree
+cp big-file new-name
+cp $S/big.txt big.txt
+mv folder to another disk
+rsync -a --remove-source-files
+mv src/tree ./tree || exit 1
+{ test ! -d tree/tree || { cp -aT tree/tree tree && rm -rf tree/tree; }; } && { test ! -d src/tree || { cp -aT src/tree tree && rm -rf src/tree; }; }
+rsync -a
+rsync -a $S/tree/ tree/
+rsync -a --delete $S/tree/ tree/
+rsync --size-only --inplace
+rsync -a --inplace --size-only $S/tree/ tree/
+rsync -a --inplace --checksum --delete $S/tree/ tree/
+tar -xzf
+tar -xzf $S/tree.tgz
+rm -rf tree && tar -xzf $S/tree.tgz
+tar -xzf --skip-old-files
+tar -xzf $S/tree.tgz --skip-old-files
+tar -czf
+tar -czf out.tgz -C $S tree
+zip -r
+rm -f zi?????? and zip again
+cd $S && zip -qr $OLDPWD/out.zip tree
+unzip
+unzip -q $S/tree.zip
+unzip -qo $S/tree.zip
+unzip -o
+unzip -qn $S/tree.zip
+gzip file
+gzip big.txt
+{ test ! -e big.txt || gzip -f big.txt; }
+gunzip file.gz
+gunzip big.txt.gz
+{ test ! -e big.txt.gz || gunzip -f big.txt.gz; }
+zstd -d file.zst
+zstd -q -d big.txt.zst
+zstd -q -d -f big.txt.zst
+xz -d file.xz
+xz -d big.txt.xz
+{ test ! -e big.txt.xz || xz -d -f big.txt.xz; }
+bunzip2 file.bz2
+bunzip2 big.txt.bz2
+{ test ! -e big.txt.bz2 || bunzip2 -f big.txt.bz2; }
+sed -i
+sed -i "s/9/9-9/" big.txt
+rm -f sed?????? && cp $S/big.txt big.txt && sed -i "s/9/9-9/" big.txt
+a loop that appends with >>
+delete the file, then run the loop again
+Write to a new file with >, and rename it when done
+split -l
+split -l 20000 $S/big.txt p_
+rm -f p_* && split -l 20000 $S/big.txt p_
+ffmpeg
+ffmpeg -y
+ffmpeg -loglevel error -f lavfi -i testsrc=duration=8:size=640x360:rate=30 out.mp4
+ffmpeg -y -loglevel error -f lavfi -i testsrc=duration=8:size=640x360:rate=30 out.mp4
+curl -o
+curl -sf -o file.bin http://127.0.0.1:8099/file.bin
+curl -sf -C - -o file.bin http://127.0.0.1:8099/file.bin
+rm -f file.bin && curl -sf -o file.bin http://127.0.0.1:8099/file.bin
+wget
+wget -q http://127.0.0.1:8099/file.bin
+rm -f file.bin && wget -q http://127.0.0.1:8099/file.bin
+wget -q -c http://127.0.0.1:8099/file.bin
+wget -c
+wget -q -nc http://127.0.0.1:8099/file.bin
+curl | tar -xz
+curl -sf http://127.0.0.1:8099/tree.tgz | tar -xz
+rm -rf tree && curl -sf http://127.0.0.1:8099/tree.tgz | tar -xz
+test -f file || curl -o file
+test -f file.bin || curl -sf -o file.bin http://127.0.0.1:8099/file.bin
+test -d folder || tar -xzf
+Unpack into a temporary folder and rename it when done
+test -d tree || tar -xzf $S/tree.tgz
+dpkg -i
+dpkg --configure -a, then dpkg -i again
+dpkg --root=$PWD/r --force-depends -i $S/x.deb
+dpkg --root=$PWD/r --configure -a; dpkg --root=$PWD/r --force-depends -i $S/x.deb
+apt-get install -y
+dpkg --configure -a && apt-get install -f, then install again
+apt-get install -y -qq cowsay figlet sl libjs-jquery fonts-dejavu-extra
+dpkg --configure -a; apt-get install -y -qq --fix-broken; apt-get install -y -qq cowsay figlet sl libjs-jquery fonts-dejavu-extra
+docker pull
+docker pull -q alpine:3.20
+docker build
+docker build -q -t halfway-x .
+npx playwright install chromium
+PLAYWRIGHT_BROWSERS_PATH=$PWD/b $S/pw/node_modules/.bin/playwright install --only-shell chromium
+rm -rf b && PLAYWRIGHT_BROWSERS_PATH=$PWD/b $S/pw/node_modules/.bin/playwright install --only-shell chromium

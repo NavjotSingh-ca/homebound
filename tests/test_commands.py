@@ -456,7 +456,12 @@ CDPATH=..; cd other && rm -rf keep.txt
 
 
 def lines(text):
-    return [line for line in text.strip().split("\n") if line]
+    return [line for line in text.strip().split("\n") if line and not line.startswith("# ")]
+
+
+def file(name):
+    with open(ROOT + "/tests/" + name, encoding="utf-8") as found:
+        return lines(found.read())
 
 
 class Project(unittest.TestCase):
@@ -482,7 +487,7 @@ class Project(unittest.TestCase):
         self.environment = {"HOME": self.home, "CLAUDE_PROJECT_DIR": self.app}
 
     def fill(self, text):
-        return text.replace("@APP", self.app).replace("@OTHER", self.base + "/other")
+        return text.replace("@APP", self.app).replace("@OTHER", self.base + "/other").replace("⏎", "\n")
 
     def ask(self, command, folder=None):
         event = {"tool_name": "Bash", "tool_input": {"command": self.fill(command)}, "cwd": folder or self.app}
@@ -500,12 +505,12 @@ class Project(unittest.TestCase):
 
 class CommandTest(Project):
     def test_allowed(self):
-        for command in lines(ALLOWED):
+        for command in lines(ALLOWED) + file("everyday.txt"):
             with self.subTest(command=command):
                 self.assertIsNone(self.ask(command))
 
     def test_refused(self):
-        for command in lines(REFUSED):
+        for command in lines(REFUSED) + file("holes.txt"):
             with self.subTest(command=command):
                 self.assertIsNotNone(self.ask(command))
 
@@ -515,6 +520,9 @@ class CommandTest(Project):
         self.assertIn("whole project", self.ask("cd build; rm -rf *"))
         self.assertIn("Write the path out", self.ask("rm -rf $BUILD_DIR/x"))
         self.assertIn("guarded", self.ask("rm -rf .git"))
+        self.assertIn("if `cd build` fails", self.ask("cd build; rm -rf ../x"))
+        self.assertNotIn("fails", self.ask("cd build; rm -rf ../../x"))
+        self.assertIn("'./.homebound.json*'", self.ask("find . -type f -not -path './.git/*' -exec sed -i s/a/b/ {} +"))
 
     def test_heredocs(self):
         self.assertIsNone(self.ask("cat <<'EOF' > notes.txt\nrm -rf ~\n$(rm -rf ~)\nEOF\nls"))
@@ -534,6 +542,27 @@ class CommandTest(Project):
         self.assertIsNone(self.ask("rm -rf out.js", self.app + "/build"))
         self.assertIsNotNone(self.ask("rm -rf keep.txt", self.base + "/other"))
         self.assertIsNotNone(self.ask("rm -rf ../../other", self.app + "/build"))
+
+    def test_links_that_a_list_leads_to(self):
+        os.symlink("../../other/keep.txt", self.app + "/src/out.txt")
+        os.symlink("../../other", self.app + "/src/out")
+        for command in ("touch src/*.txt", "for f in src/*.txt; do echo x > \"$f\"; done", "find src -exec chmod 700 {} +",
+                        "for f in src/*.py; do cp notes.txt \"${f%.py}.txt\"; done", "find src -name '*.txt' | xargs touch",
+                        "find src -name 'out*' | while read f; do echo x > $f; done", "fd -e txt . src -x touch",
+                        "for d in src/*; do rm -rf \"$d/keep.txt\"; done", "rm -rf src/**/keep.txt", "chown -RL ann src",
+                        "for d in src/*/; do (cd $d && rm -rf keep.txt); done", "cp -P src/out.txt . && echo x > out.txt",
+                        "cp notes.txt \"$UNKNOWN\" src/", "for f in $(ls src/*.txt); do cp notes.txt $f; done"):
+            with self.subTest(command=command):
+                self.assertIsNotNone(self.ask(command))
+        for command in ("find src -type f -exec chmod 700 {} +", "find src -name '*.txt' -exec rm {} +", "rm src/*.txt",
+                        "for f in src/*.py; do cp notes.txt \"$f\"; done", "sed -i s/a/b/ $(find src -name '*.py')"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.ask(command))
+
+    def test_settings_files_that_a_search_does_not_find(self):
+        self.assertIsNone(self.ask("grep -rl oldName . --exclude-dir=.git | xargs sed -i s/oldName/newName/"))
+        self.settings(guard=["oldName"])
+        self.assertIsNotNone(self.ask("grep -rl oldName . --exclude-dir=.git | xargs sed -i s/oldName/newName/"))
 
     def test_settings(self):
         self.settings(also_allow=["../other"], guard=["src/deep"])

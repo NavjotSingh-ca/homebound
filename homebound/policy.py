@@ -116,8 +116,8 @@ class Policy:
             elif not os.path.lexists(show(guarded)):
                 continue
             elif pattern is None or any(found_by(pattern, name) for name in itertools.chain(names, names_in(guarded))):
-                raise Refuse("This would also %s files in %s, which is guarded. Leave out .git, "
-                             "or start from a folder further down." % (verb, show(guarded)))
+                raise Refuse("This would also %s files in %s, which is guarded. Leave out %s, or start from a folder "
+                             "further down." % (verb, show(guarded), names[0]))
 
 
 def found_by(pattern, name):

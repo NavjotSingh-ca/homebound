@@ -935,8 +935,9 @@ class Shell(Programs, Values):
                 continue
             ways = [full[:i] for i, c in enumerate(full) if c == "/" and i >= len(show(top))]
             if not pruned & set(ways):
-                raise Refuse("This would also %s %s, which %s. Add `-not -path './.git*'` to the `find`, or start it from a "
-                             "folder further down." % (verb, full, "holds guarded files" if full in above else "is guarded"))
+                raise Refuse("This would also %s %s, which %s. Leave it out with `-not -path '%s/%s*'`, or start from a folder "
+                             "further down." % (verb, full, "holds guarded files" if full in above else "is guarded",
+                                                start.rstrip("/"), guarded[len(top)]))
 
     def linked(self, start, top, tests, action, state, verb):
         """Asks about the places behind the links that `find` hands to a command that follows them."""
@@ -1157,7 +1158,10 @@ class Shell(Programs, Values):
             self.change_some(lead, name, state, verb, whole=verb in DESTROYS)
         if end >= 0 or last == core.FOLLOW:
             for one in self.now(target, state):
-                self.change(one, state, last, verb)
+                # `rm -rf */dist` leaves alone what has no `dist`.
+                if verb not in DESTROYS or "homebound-new" in one.text or os.path.lexists(
+                        os.path.join(min(state.folders or "/"), one.text)):
+                    self.change(one, state, last, verb)
         return []
 
     def children(self, lead, name, state):

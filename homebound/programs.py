@@ -179,6 +179,8 @@ class Programs:
     def git_worktree(self, args, state, here):
         what, args = (plain(args[0]), args[1:]) if args else (None, [])
         rest = options(args, "-b", "-B", "--reason")[1]
+        if what in ("add", "remove", "move"):
+            self.git_in(here, state, "worktree %s" % what)
         for target in {"add": rest[:1], "remove": rest[:1], "move": rest[:2]}.get(what, []):
             self.change(git_at(target, here), state, core.STAY, "delete" if what == "remove" else "write to")
 
@@ -451,7 +453,7 @@ class Programs:
 
     def run_crontab(self, args, state):
         found, _ = options(args, "-u")
-        if args and not has(found, "-l", "-V", "-h", "--help"):
+        if (args or self.source) and not has(found, "-l", "-V", "-h", "--help"):
             raise Refuse("This would change the scheduled tasks of the user, which are outside the project. The user can "
                          "do it themselves.")
 

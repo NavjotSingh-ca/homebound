@@ -275,6 +275,7 @@ class Values:
         if not names & {"-r", "--recursive"}:
             return starts or None
         left_out = tuple(value.text.strip("/") for name, value in found if name == "--exclude-dir" and value)
+        left_out += self.without_text(rest[0]) if starts != rest else ()
         return self.below(starts, [value.text for name, value in found if name == "--include" and value] or ["*"], left_out)
 
     list_egrep = list_fgrep = list_grep
@@ -290,7 +291,21 @@ class Values:
         hidden = "--hidden" in names or "-." in names or sum(name in ("-u", "--unrestricted") for name, _ in found) > 1
         globs = [value.text for name, value in found if name in ("-g", "--glob") and value]
         names = globs if globs and not any(re.search(r"[!/{]", glob) for glob in globs) else ["*"]
-        return self.below(starts, names, () if hidden else HIDDEN)
+        left_out = self.without_text(rest[0]) if starts != rest else ()
+        return self.below(starts, names, left_out if hidden else HIDDEN)
+
+    def without_text(self, wanted):
+        """Guarded settings files that do not hold this text, so `grep -l` does not list them."""
+        found = []
+        if re.fullmatch(r"[\w /:@#,=<>-]+", wanted.text):  # anything else may be a regular expression
+            for guarded in self.policy.guarded:
+                try:
+                    with open("/" + "/".join(guarded), encoding="utf-8", errors="replace") as file:
+                        if ".git" not in guarded and wanted.text.lower() not in file.read(10**6).lower():
+                            found.append(guarded[-1])
+                except OSError:
+                    continue
+        return tuple(found)
 
     def list_fd(self, args, state):
         found = self.fd_files(args)
@@ -302,7 +317,7 @@ class Values:
         """Paths that git prints. It never lists its own .git."""
         while len(args) > 1 and args[0].text in ("--no-pager", "-c"):
             args = args[2 if args[0].text == "-c" else 1 :]
-        what = args[0].text if args else None
+        what, kept = args[0].text if args else None, ()
         after = next((args[i + 1 :] for i, arg in enumerate(args) if arg.text == "--"), None)
         found, rest = options(args[1:], "-x", "-X", "-e", "-f", "--exclude", "--exclude-from")
         names = {name for name, _ in found}
@@ -312,17 +327,18 @@ class Values:
             paths, whole = after or [], False
         elif what == "grep" and names & {"-l", "-L", "--files-with-matches", "--name-only"}:
             paths, whole = after or [], False
+            kept = self.without_text(rest[0]) if rest else ()
         else:
             return None
-        listed = []
+        without, listed = (".git",) + kept, []
         for path in paths:
             if path.text.startswith(":"):
                 paths = []
                 break
             glob = re.search(r"[*?\[]", path.text)
             lead = path.text[: path.text.rfind("/", 0, glob.start()) + 1] if glob else path.text  # `*` matches a `/` here
-            listed += self.below([Field(lead or ".")], [path.text.rsplit("/", 1)[-1] if glob else "*"], (".git",))
-        return listed if paths else [pattern("./**" if whole else "./**/*", (".git",))]
+            listed += self.below([Field(lead or ".")], [path.text.rsplit("/", 1)[-1] if glob else "*"], without)
+        return listed if paths else [pattern("./**" if whole else "./**/*", without)]
 
     # ── What a command reads ──
 
