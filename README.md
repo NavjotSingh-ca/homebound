@@ -55,7 +55,7 @@ Nothing is run. `homebound where PATH` shows where a path really leads.
 ## What an agent may change
 
 - Anything inside the project folder, and in `/tmp`, `/var/tmp` and `$TMPDIR`.
-- But not Git's own data in `.git`, nor `.claude/settings.json`, `.claude/settings.local.json` or `.homebound.json`.
+- But not Git's own data in `.git`, nor `.claude/settings.json`, `.claude/settings.local.json` or `.homebound.json`. `git` itself may change `.git`, and `chown` may change its owner.
 
 To change that, put a `.homebound.json` in your project:
 
@@ -81,15 +81,18 @@ The proof covers the rule. The rest is tested, not proved:
 |---|---|
 | Is the Python the same rule as the proved one? | Both answer 5,000 random cases, and AnTT has to accept that every answer agrees |
 | Does the system really walk paths like that? | Compared with real Linux and macOS on tens of thousands of random paths through random links |
-| Does homebound read shell commands right? | Random commands are written, homebound is asked, and the ones it allows are really run in a sealed folder. Nothing outside the project may change. For 0.2.0: 90,000 commands, 33,836 of them allowed and run, none got out |
+| Does homebound read shell commands right? | Random commands are written, homebound is asked, and the ones it allows are really run in a sealed folder. Nothing outside the project may change. For this version: 40,000 commands, 13,645 of them allowed and run, none got out |
 
-That last test found fifteen holes so far, some only after tens of thousands of commands. Trying everyday commands by hand found more: before 0.2.0, homebound did not see that `git -C ../other clean -fdx`, `tar -C`, `curl -o` or `npx rimraf` change files. All are fixed, but expect that a few rare ones are left. Run it yourself with `sudo python3 tests/fuzz_shell.py`.
+That last test found nineteen holes so far, some only after tens of thousands of commands. Trying commands by hand found more: before 0.2.0, homebound did not see that `git -C ../other clean -fdx`, `tar -C`, `curl -o` or `npx rimraf` change files, and a review of 0.2.0 found 233 commands that it should have refused, such as `sudo -nu ann rm -rf ../other` and `bash -o pipefail -c 'rm -rf ../other'`. They are now [tests](tests/holes.txt). All are fixed, but expect that a few rare ones are left. Run it yourself with `sudo python3 tests/fuzz_shell.py`.
+
+The other mistake is to refuse what is harmless. homebound is tested on [1,801 everyday commands](tests/everyday.txt) that it has to allow. 0.2.0 refused 191 of them.
 
 ## What it does not do
 
 homebound is for accidents. It does not stop an agent, or anyone, who is trying to get around it.
 
-- **It does not look inside programs.** `python cleanup.py`, `make clean` and `npm run reset` can delete whatever they like. For some everyday programs, such as `git`, `tar`, `unzip`, `curl`, `wget`, `gzip`, `perl -i`, `rsync` and `fd -x`, homebound knows which arguments name the files that they change. For the rest it does not: `ffmpeg -i a.mov ../b.mp4` is allowed. The list is in [`programs.py`](homebound/programs.py).
+- **It does not look inside programs.** `python cleanup.py`, `make clean` and `npm run reset` can delete whatever they like. For some everyday programs, such as `git`, `tar`, `unzip`, `curl`, `wget`, `gzip`, `perl -i`, `rsync` and `fd -x`, homebound knows which arguments name the files that they change. For the rest it does not: `ffmpeg -i a.mov ../b.mp4` and `npm --prefix ../other install` are allowed, and so is a script that the agent wrote to a file first. The list is in [`programs.py`](homebound/programs.py).
+- **It does not stop all of `git` elsewhere.** `git fetch` and `git push` in another project are allowed, since nothing is lost there. If your project folder is a part of a larger Git repository, `git` may work on all of that repository.
 - **It does not follow commands to other places.** What `ssh`, `docker` or `adb` run on another computer or in a container is up to them.
 - **It does not judge what happens inside the project.** `git reset --hard`, `git clean -fdx` and `rm -rf src` are allowed. So is unpacking an archive over your files. Commit often.
 - **It does not guard reading.** An agent can still read files elsewhere.
@@ -107,11 +110,14 @@ Please [open an issue](https://github.com/NavjotSingh-ca/homebound/issues) with 
 | File | Lines | What it does |
 |---|---|---|
 | [`homebound/core.py`](homebound/core.py) | 112 | The rule that is proved, and one small helper that is not |
-| [`homebound/policy.py`](homebound/policy.py) | 134 | Which folders are allowed, and the reasons in words |
-| [`homebound/effects.py`](homebound/effects.py) | 1059 | Works out what a command would change |
-| [`homebound/programs.py`](homebound/programs.py) | 444 | Which files `git`, `tar`, `curl` and other programs change |
-| [`homebound/parts.py`](homebound/parts.py) | 67 | What those two share |
-| [`homebound/syntax.py`](homebound/syntax.py) | 601 | Reads shell commands |
+| [`homebound/policy.py`](homebound/policy.py) | 136 | Which folders are allowed, and the reasons in words |
+| [`homebound/effects.py`](homebound/effects.py) | 1362 | Works out what a command would change |
+| [`homebound/programs.py`](homebound/programs.py) | 577 | Which files `git`, `tar`, `curl` and other programs change |
+| [`homebound/find.py`](homebound/find.py) | 230 | Which files a `find` comes to |
+| [`homebound/values.py`](homebound/values.py) | 382 | What variables, `$(...)` and lists of files stand for |
+| [`homebound/wrappers.py`](homebound/wrappers.py) | 140 | Commands that run another command, such as `sudo` and `npx` |
+| [`homebound/parts.py`](homebound/parts.py) | 133 | What the others share |
+| [`homebound/syntax.py`](homebound/syntax.py) | 616 | Reads shell commands |
 | [`proof/src/`](proof/src) | 465 | The proof |
 
 No dependencies, no network, no telemetry. Built with Claude Opus 5.6. Not affiliated with Anthropic.
