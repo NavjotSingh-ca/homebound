@@ -48,20 +48,19 @@ class Mystery:
 class State:
     """What is known at one point of a command. `folders` is None if the current folder is unknown."""
 
-    def __init__(self, folders, values, made, functions):
+    def __init__(self, folders, values, functions):
         self.folders = folders  # the folders that may be the current one, as the shell would write them
         self.values = values  # variable -> the Fields it may hold, or None if unknown
-        self.made = made  # places where this command puts a link, or a folder that may hold one
         self.functions = functions
 
     def copy(self, **changes):
-        new = State(self.folders, dict(self.values), self.made, dict(self.functions))
+        new = State(self.folders, dict(self.values), dict(self.functions))
         for name, value in changes.items():
             setattr(new, name, value)
         return new
 
     def key(self):
-        return (self.folders, tuple(sorted(self.values.items(), key=lambda item: item[0])), self.made,
+        return (self.folders, tuple(sorted(self.values.items(), key=lambda item: item[0])),
                 tuple(sorted(self.functions)))
 
 
@@ -77,7 +76,6 @@ def join(*states):
             mine, theirs = first.values.get(name), other.values.get(name)
             both = None if None in (mine, theirs) else mine | theirs
             first.values[name] = both if both is None or len(both) <= MOST else None
-        first.made |= other.made
         first.functions.update(other.functions)
     if first.folders is not None and len(first.folders) > MOST:
         first.folders = None
@@ -115,8 +113,11 @@ def braces(field):
 class Shell:
     def __init__(self, policy, folder):
         self.policy, self.calls = policy, 0
+        # The disk is read before the command runs, so what the command does to links itself is kept here.
+        self.made = set()  # places where it puts a link, or a folder that may hold one
+        self.removed = set()  # places that it deletes or moves away: a link in there may be gone
         self.traps, self.exits = [], []  # what `trap` holds, and what was known where this shell may exit
-        self.start = State(frozenset([folder]), {}, frozenset(), {})
+        self.start = State(frozenset([folder]), {}, {})
 
     # ── Entry ──
 
@@ -237,8 +238,9 @@ class Shell:
     def loop(self, state, once):
         """Runs `once` until nothing new is learned, since a later round may start where an earlier one ended."""
         for _ in range(6):
+            before = len(self.made), len(self.removed)
             new = join(state, *once(state))
-            if new.key() == state.key():
+            if new.key() == state.key() and before == (len(self.made), len(self.removed)):
                 return state, state
             state = new
         state = state.copy(folders=None, values={name: None for name in state.values})
@@ -677,7 +679,7 @@ class Shell:
                 if last == core.FOLLOW:
                     self.through_links(source, child, state)
         if links or any(self.may_be_link(source, state) for source in sources):
-            return state.copy(made=state.made | frozenset(places)), state
+            self.made.update(places)
         return None
 
     def named(self, sources, to, state):
@@ -828,8 +830,10 @@ class Shell:
         if target.text.endswith("/") or target.text.rsplit("/", 1)[-1] in (".", ".."):
             return True
         try:
-            return any(os.path.isdir(show(self.place(target.text, folder, state, core.FOLLOW)))
-                       for folder in self.folders(target.text, state))
+            folders = self.folders(target.text, state)
+            if all(self.place(target.text, folder, state, core.STAY) in self.removed for folder in folders):
+                return False  # `rm -f x && ln -s y x`
+            return any(os.path.isdir(show(self.place(target.text, folder, state, core.FOLLOW))) for folder in folders)
         except core.Unclear as error:
             raise unclear(target.text, error)
 
@@ -871,9 +875,12 @@ class Shell:
 
     def place(self, text, folder, state, last):
         def disk(place):
-            if any(core.under(made, place) for made in state.made):
+            if any(core.under(made, place) for made in self.made):
                 raise core.Unclear("this same command puts a link there first")
-            return core.read_link(place)
+            target = core.read_link(place)
+            if target is not None and any(core.under(gone, place) for gone in self.removed):
+                raise core.Unclear("this same command removes a link there first")
+            return target
 
         start = () if text.startswith("/") else core.resolve(core.MAX_LINKS, disk, core.FOLLOW, (), core.pieces(folder))
         return core.resolve(core.MAX_LINKS, disk, last, start, core.pieces(text))
@@ -895,6 +902,8 @@ class Shell:
                 raise unclear(target.text, error)
             self.policy.ask(place, verb)
             places.append(place)
+            if verb in ("delete", "move"):
+                self.removed.add(place)
             if last == core.STAY and target.text.endswith("/"):
                 for link in self.halfway(target.text.rstrip("/"), folder, state):
                     self.policy.ask(link, verb)
@@ -956,6 +965,8 @@ class Shell:
                 raise unclear(lead.text, error)
             everything = whole and (pattern is None or not pattern.strip("*"))
             self.policy.ask_some(place, pattern, verb, everything, deep, without)
+            if verb in ("delete", "move"):
+                self.removed.add(place)
 
 
 def left_out(start, paths):

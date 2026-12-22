@@ -78,10 +78,10 @@ The proof covers the rule. The rest is tested, not proved:
 | Part | How it is checked |
 |---|---|
 | Is the Python the same rule as the proved one? | Both answer 5,000 random cases, and AnTT has to accept that every answer agrees |
-| Does the system really walk paths like that? | Compared with the real system on tens of thousands of random paths through random links |
-| Does homebound read shell commands right? | Random commands are written, homebound is asked, and the ones it allows are really run in a sealed folder. Nothing outside the project may change |
+| Does the system really walk paths like that? | Compared with real Linux and macOS on tens of thousands of random paths through random links |
+| Does homebound read shell commands right? | Random commands are written, homebound is asked, and the ones it allows are really run in a sealed folder. Nothing outside the project may change. For 0.1.0: 205,000 commands, 81,029 of them allowed and run, none got out |
 
-That last test is how most of the bugs in homebound were found. Run it yourself with `sudo python3 tests/fuzz_shell.py`.
+That last test found more than a dozen holes while homebound was written, the last of them after 80,000 commands. So expect that a few rare ones are left. Run it yourself with `sudo python3 tests/fuzz_shell.py`.
 
 ## What it does not do
 
@@ -103,9 +103,9 @@ Please [open an issue](https://github.com/NavjotSingh-ca/homebound/issues) with 
 
 | File | Lines | What it does |
 |---|---|---|
-| [`homebound/core.py`](homebound/core.py) | 96 | The rule. This is the part that is proved |
+| [`homebound/core.py`](homebound/core.py) | 112 | The rule. This is the part that is proved |
 | [`homebound/policy.py`](homebound/policy.py) | 129 | Which folders are allowed, and the reasons in words |
-| [`homebound/effects.py`](homebound/effects.py) | 1030 | Works out what a command would change |
+| [`homebound/effects.py`](homebound/effects.py) | 1064 | Works out what a command would change |
 | [`homebound/syntax.py`](homebound/syntax.py) | 598 | Reads shell commands |
 | [`proof/src/`](proof/src) | 465 | The proof |
 

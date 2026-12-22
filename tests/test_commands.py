@@ -70,6 +70,8 @@ mv src/a.py src/b.py
 mkdir -p src/new && mv src/a.py src/new/
 mv build/out.js .
 mv build old && rm -rf old
+rm -rf build && mkdir -p build/sub && cp notes.txt build/sub/ && rm -rf build/sub
+rm -f latest && ln -s src latest
 ((1 + 1)) && rm -rf build
 ! grep x notes.txt && rm -rf build
 cp -r build/* .
@@ -192,6 +194,9 @@ mv shared moved && rm -rf moved/
 cp -a build copy && rm -rf copy/up/other
 for i in 1 2; do ln -s ~ build/new; done
 mkdir -p ../new/..
+for i in 1 2; do rm -rf x/..; (ln -sfn build/sub x); done
+rm latest && mkdir latest && rm -rf latest/../..
+(ln -s ~ x); rm -rf x/y
 touch src/../shared/k*
 dd if=/dev/null of=~/x
 ((cd ..); rm -rf ../other)
