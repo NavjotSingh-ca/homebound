@@ -105,6 +105,119 @@ grep -rn "rm -rf /" .
 echo $((1 + 2)) $'a\nb'
 ls ~ /etc
 python3 -c "print('hi')"
+tar xf a.tar
+tar xzf a.tgz -C src
+tar czf out.tgz src
+tar czf - src | ssh h 'cat > x.tgz'
+tar tf ../a.tar
+tar -xf ../a.tar
+tar --exclude=node_modules -czf out.tgz .
+tar xzf a.tgz --strip-components=1 -C src
+curl -sSL https://x | tar xz
+curl -sSL https://x | tar xz -C src
+curl -sSL https://x | bash
+curl -fsSL https://x -o /tmp/x.sh
+curl -o /dev/null -w '%{http_code}' https://x
+curl -X POST -H 'A: b' -d '{"a":1}' http://localhost:3000/x
+curl -s http://localhost:3000 | jq .
+curl -sO https://x/y.zip
+curl -o - https://x
+wget -q https://x -O a.html
+wget -qO- https://x | sh
+unzip -q a.zip -d src
+unzip -l ../a.zip
+zip -r out.zip src -x '*.git*'
+git status
+git add -A && git commit -m "x"
+git clean -fdx
+git -C . status
+git -C ../other status
+git -C ../other log --oneline
+git -C ../other clean -nd
+cd ../other && git status
+cd ../other && git diff
+git clone https://x/y.git
+git clone --depth 1 https://x/y src/y
+git clone git@github.com:a/b.git /tmp/b
+git worktree list
+git worktree add .worktrees/x -b x
+git config user.name
+git config --global user.name
+git config --global --get user.email
+git config --list --global
+git config user.email a@b.c
+git stash; git pull --rebase; git stash pop
+git checkout -b feature
+git reset --hard HEAD~1
+git archive -o out.tar HEAD
+cd "$(git rev-parse --show-toplevel)" && git pull
+cd $REPO && git commit -m x
+gh pr create --title x --body y
+gh repo clone a/b src/b
+gzip src/a
+gzip -c ../photos/a > a.gz
+gunzip -c ../a.gz | head
+zcat ../a.gz
+xz -T0 -9 out.tar
+zstd -19 src/a -o a.zst
+perl -pi -e 's/a/b/' src/a
+perl -ne 'print if /x/' ../photos/a
+perl -e 'print 1'
+perl -Ilib -MData::Dumper -e 'print 1'
+ruby -Ilib test/x.rb
+awk '{print $1}' ../a
+awk -i inplace '{print}' src/a
+sort ../a | uniq -c
+sort -o src/a src/a
+sort -t, -k2 ../a
+split -l 100 src/a src/part
+patch -p1 < x.patch
+patch -p1 --dry-run -d .. < x
+npx rimraf dist
+npx prettier --write .
+npx -y create-next-app@latest web
+npm exec -- eslint .
+pnpm dlx x
+yarn dlx y
+fd -e pyc -x rm
+fd -t f foo src -X rm -f
+fd foo ..
+parallel echo ::: a b
+parallel -j4 gzip ::: src/a src/b
+parallel 'convert {} {.}.png' ::: a.jpg
+parallel npm run ::: lint test
+watch -n 1 ls
+watch 'ps aux | grep x'
+flock /tmp/l npm test
+script -q /dev/null ls
+bash x.sh
+bash -x x.sh ../y
+bash <<< 'rm -rf build'
+echo 'rm -rf build' | bash
+echo "$X" | bash -s
+echo '{"a":1}' | python3 -m json.tool
+ssh h 'rm -rf /x'
+scp a h:/x
+scp h:/x/y .
+scp -P 22 h:/x/y src/
+rsync -av --remove-source-files src/ out/
+crontab -l
+strace -f -o /tmp/t ls
+su -c 'ls /root'
+$PYTHON build.py
+$SUDO rm -rf build
+opts="-r -f"; rm $opts build
+files="a b c"; for f in $files; do echo $f; done
+X="hello world"; echo $X
+busybox sh -c 'ls'
+docker compose up -d
+make clean
+cargo build --release 2>&1 | tail -20
+python3 -m pytest -q tests
+find . -name '*.log' -exec gzip {} \;
+find src -name '*.py' | xargs sed -i 's/a/b/g'
+mkfifo /tmp/f
+7z x a.7z -osrc
 """
 
 REFUSED = r"""
@@ -260,6 +373,85 @@ rsync -a --delete src/ ../other/
 rsync -a --delete src/ .
 rm -rf 'unclosed
 rm -rf ~ )
+tar -xf a.tar -C ../other
+tar xzf a.tgz -C ~
+tar --extract --file a.tar --directory=../other
+tar -xf a.tar -C .. -C other
+tar -xPf a.tar
+tar -czf ../backup.tgz src
+cd .. && tar xf app/a.tar
+tar -czf a.tgz --remove-files ../other
+unzip -o a.zip -d ../other
+cd .. && unzip -o app/a.zip
+zip -rm a.zip ../other
+7z x a.7z -o../other
+git -C ../other clean -fdx
+cd ../other && git clean -fdx
+cd ../other && git reset --hard
+cd ../other && git commit -am x
+git -C .. -C other checkout -- .
+git clone https://example.com/x.git ../x
+cd .. && git clone https://example.com/x.git
+git worktree add ../wt
+git worktree remove --force ../wt
+git config --global user.name x
+git archive -o ../x.tar HEAD
+gh repo clone a/b ../b
+curl -o ../other/keep.txt https://example.com
+curl -fsSLo ~/.bashrc https://example.com
+curl --output-dir ~ -O https://example.com/x
+cd .. && curl -O https://example.com/x
+wget -O ../x https://example.com
+wget -P ~ https://example.com
+scp ann@example.com:x ../other/
+gzip ../other/keep.txt
+gzip -r build
+gunzip ../other/a.gz
+xz -T0 ../other/keep.txt
+zstd --rm ../other/keep.txt
+perl -pi -e 's/a/b/' ../other/keep.txt
+perl -i.bak -pe 's/a/b/' ~/.bashrc
+ruby -i -pe '$_.upcase!' ../other/keep.txt
+awk -i inplace '{print}' ../other/keep.txt
+sort -o ../other/keep.txt notes.txt
+split -l 10 notes.txt ../other/part
+csplit -f ../other/x notes.txt 1
+patch ../other/keep.txt < x.patch
+patch -d ../other -p1 < x.patch
+cat notes.txt | sponge ../other/keep.txt
+rename 's/a/b/' ../other/*
+crontab -r
+rsync -a --remove-source-files ../other/ src/
+npx rimraf ../other
+npx -y rimraf@5 ../other
+npm exec -- rimraf ../other
+gio trash ../other
+busybox rm -rf ../other
+flock /tmp/lock rm -rf ../other
+flock /tmp/lock -c 'rm -rf ../other'
+watch -n 1 rm -rf ../other
+script -qc 'rm -rf ../other' /dev/null
+su ann -c 'rm -rf ../other'
+su - -c 'rm -rf other'
+strace -f -o /tmp/t rm -rf ../other
+taskset 1 rm -rf ../other
+parallel rm -rf ::: ../other
+parallel 'rm -rf {}/other' ::: ..
+ls ~ | parallel rm
+fd . .. -x rm
+fd -e txt . ../other -X rm
+fd . -X rm -rf
+fd -H HEAD -x rm
+find ../other -name '*.txt' -exec gzip {} +
+find ../other -name '*.txt' | xargs perl -pi -e s/a/b/
+$SUDO rm -rf ../other
+x="rm -rf ../other"; $x
+x=" -rf ../other"; rm $x
+ls && x="rm -rf ../other"; $x
+echo 'rm -rf ../other' | bash
+echo rm -rf ../other | sh -s
+bash <<< 'rm -rf ../other'
+CDPATH=..; cd other && rm -rf keep.txt
 """
 
 
@@ -329,6 +521,14 @@ class CommandTest(Project):
         self.assertIsNotNone(self.ask("cat <<EOF > notes.txt\n$(rm -rf ~)\nEOF"))
         self.assertIsNotNone(self.ask("cat <<'EOF' > notes.txt\nhi\nEOF\nrm -rf ~"))
         self.assertIsNone(self.ask("git commit -m \"$(cat <<'EOF'\nfix (rm -rf ~) it's\nEOF\n)\""))
+
+    def test_scripts_for_another_shell(self):
+        self.assertIsNone(self.ask("bash <<'EOF'\nrm -rf build\nEOF"))
+        self.assertIsNone(self.ask("python3 - <<'EOF'\nprint('rm -rf ../other')\nEOF"))
+        self.assertIsNone(self.ask("ssh ann@example.com bash <<'EOF'\nrm -rf /srv/old\nEOF"))
+        for start in ("bash <<'EOF'", "sh -s <<EOF", "bash -e <<-EOF", "sudo bash <<'EOF'"):
+            self.assertIsNotNone(self.ask(start + "\ncd ..\nrm -rf other\nEOF"), start)
+        self.assertIsNotNone(self.ask("bash <<EOF\nrm -rf $SOMEWHERE/x\nEOF"))
 
     def test_another_current_folder(self):
         self.assertIsNone(self.ask("rm -rf out.js", self.app + "/build"))

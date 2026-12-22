@@ -49,6 +49,7 @@ class Word:
 class Redirect:
     def __init__(self, op, target):
         self.op, self.target = op, target
+        self.plain = None  # the text of a heredoc in which nothing is expanded
 
 
 class Simple:
@@ -336,8 +337,10 @@ class Reader:
                 if (line.lstrip("\t") if tabs else line) == mark:
                     break
                 body.append(line)
-            if not plain:
-                redirect.target = Word(Reader("\n".join(body), self.depth + 1).double(None), "a heredoc")
+            if plain:
+                redirect.plain = "\n".join(body)
+            else:
+                redirect.target = Word(Reader("\n".join(body), self.depth + 1).double(None), "\n".join(body))
 
     # ── Commands ──
 

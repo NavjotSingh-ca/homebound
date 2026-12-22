@@ -11,38 +11,13 @@ import os
 import re
 
 from . import core
+from .parts import Field, Mystery, Refuse, options
+from .programs import Programs
 from .syntax import CannotRead, Pipe, Simple, Sub, Text, Unknown, Var, read
 
 MOST = 256  # ways a command can go before homebound stops counting
 DELETES = re.compile(r"(?:^|[^\w.-])(?:rm|rmdir|unlink|shred|truncate|mv|dd)\s|\s-delete\b")
 SAFE_DEVICES = re.compile(r"/dev/(null|zero|stdout|stderr|tty|fd/\d+)$")
-
-
-class Refuse(Exception):
-    """The answer is no. The text says why, for the agent to read."""
-
-
-class Field:
-    """One argument after expansion. `active` holds the positions of characters that can start a glob."""
-
-    def __init__(self, text, active=frozenset()):
-        self.text, self.active = text, frozenset(i for i in active if 0 <= i < len(text))
-
-    def __eq__(self, other):
-        return isinstance(other, Field) and (self.text, self.active) == (other.text, other.active)
-
-    def __hash__(self):
-        return hash((self.text, self.active))
-
-    def has_glob(self):
-        return any(self.text[i] in "*?[" for i in self.active)
-
-
-class Mystery:
-    """An argument whose value homebound does not know."""
-
-    def __init__(self, source):
-        self.source = source
 
 
 class State:
@@ -110,12 +85,14 @@ def braces(field):
     return found
 
 
-class Shell:
+class Shell(Programs):
     def __init__(self, policy, folder):
         self.policy, self.calls = policy, 0
         # The disk is read before the command runs, so what the command does to links itself is kept here.
         self.made = set()  # places where it puts a link, or a folder that may hold one
         self.removed = set()  # places that it deletes or moves away: a link in there may be gone
+        self.fed = None  # text or a Mystery that the command reads from its standard input
+        self.risky = set()  # variables that were given a deleting command at some point
         self.traps, self.exits = [], []  # what `trap` holds, and what was known where this shell may exit
         self.start = State(frozenset([folder]), {}, {})
 
@@ -316,6 +293,11 @@ class Shell:
 
     def expand(self, word, state):
         """The ways a word can turn out, each a list of fields."""
+        whole = word.parts[0] if len(word.parts) == 1 else None
+        if isinstance(whole, Var) and not whole.quoted and "IFS" not in state.values:
+            found = self.value(whole.name, state)
+            if found and any(re.search(r"\s", f.text) for f in found) and not any(set("*?[{") & set(f.text) for f in found):
+                return [[Field(text) for text in field.text.split()] for field in found]
         ways = [("", (), False)]  # the text, its active positions, whether anything was quoted
         for part in word.parts:
             if isinstance(part, Text):
@@ -381,6 +363,7 @@ class Shell:
         if count > MOST:
             ways = [way if len(way) == 1 else [[Mystery(word.source)]] for way, word in zip(ways, node.words)]
         good, bad = [], []
+        self.fed = self.input(node, state, before)
         for way in itertools.product(*ways):
             args = [field for fields in way for field in fields]
             after = self.launch(args, state, before) if args else (state, state)
@@ -388,9 +371,27 @@ class Shell:
             bad.append(after[1])
         return join(*good), join(*bad)
 
+    def input(self, node, state, before):
+        """What the command reads, if a heredoc, a here-string or an `echo` before the pipe shows it."""
+        for redirect in reversed(node.redirects):
+            if redirect.op in ("<<", "<<-") and redirect.plain is not None:
+                return Field(redirect.plain)
+            if redirect.op in ("<<", "<<-", "<<<"):
+                ways = self.expand(redirect.target, state)
+                return ways[0][0] if len(ways) == 1 and len(ways[0]) == 1 else Mystery(redirect.target.source)
+        if isinstance(before, Simple) and before.words and before.words[0].bare() in ("echo", "printf"):
+            ways = [self.expand(word, state) for word in before.words[1:]]
+            fields = [field for way in ways for field in way[0]]
+            if any(len(way) > 1 for way in ways) or any(isinstance(field, Mystery) for field in fields):
+                return Mystery(" ".join(word.source for word in before.words[1:]))
+            return Field(" ".join(f.text for f in fields if f.text not in ("-n", "-e")).replace("\\n", "\n"))
+        return None
+
     def assign(self, state, name, word):
         found = None
         if word is not None:
+            if DELETES.search(word.source + " "):
+                self.risky.add(name)
             ways = self.expand(word, state)
             if all(len(way) <= 1 and not any(isinstance(f, Mystery) for f in way) for way in ways):
                 # A glob is not expanded in an assignment, so what it holds is no pattern yet.
@@ -417,7 +418,9 @@ class Shell:
         if not args:
             return state, state
         if isinstance(args[0], Mystery):
-            return state, state
+            if self.risky & set(re.findall(r"\w+", args[0].source)):
+                raise unknown_target(args[0], "do")
+            return self.launch(args[1:], state, before) if len(args) > 1 else (state, state)  # `$SUDO rm x`
         name, args = args[0].text, args[1:]
         if name in state.functions:
             body = state.functions[name]
@@ -445,7 +448,7 @@ class Shell:
             return unknown, state
         text = args[0].text
         if not text.startswith("/") and (state.folders is None or (
-                not text.startswith(".") and self.policy.environment.get("CDPATH"))):
+                not text.startswith(".") and (self.policy.environment.get("CDPATH") or "CDPATH" in state.values))):
             return unknown, state
         found = set()
         for folder in ["/"] if text.startswith("/") else state.folders:
@@ -513,18 +516,17 @@ class Shell:
             self.hidden(args[0].source)
 
     def run_bash(self, args, state, before):
+        fed = self.fed
         for place, arg in enumerate(args):
             if isinstance(arg, Mystery) or not arg.text.startswith("-"):
                 return  # a script file: homebound does not read those
             if re.fullmatch(r"-[a-z]*c[a-z]*", arg.text) and place + 1 < len(args):
-                body = args[place + 1]
-                if isinstance(body, Mystery):
-                    self.hidden(body.source)
-                else:
-                    # Only exported variables get through, and homebound does not track which those are.
-                    inner = state.copy(values={name: None for name in state.values}, functions={})
-                    self.apart(lambda: self.nested(body.text, inner), inner)
+                self.command_text(args[place + 1], state)
                 return
+            if arg.text in ("-", "-s"):
+                break
+        if fed is not None:
+            self.command_text(fed, state)
 
     run_sh = run_zsh = run_dash = run_ksh = run_bash
 
@@ -727,6 +729,10 @@ class Shell:
         if len(rest) < 2 or any(name in ("-n", "--dry-run") for name, _ in found):
             return
         to = rest[-1]
+        if any(name == "--remove-source-files" for name, _ in found):
+            for source in rest[:-1]:
+                if isinstance(source, Mystery) or ":" not in source.text.split("/")[0]:
+                    self.change(source, state, core.STAY, "move files out of")
         self.known(to, "write to")
         if ":" in to.text.split("/")[0]:
             return  # another computer
@@ -787,7 +793,11 @@ class Shell:
                          "them with `for`." % name)
         verbs = {"rm": "delete", "unlink": "delete", "rmdir": "delete", "shred": "destroy", "truncate": "empty",
                  "touch": "change", "chmod": "change", "chown": "change", "chgrp": "change", "tee": "write to"}
+        verbs.update({name: "delete" for name in ("rimraf", "trash", "trash-put", "del-cli")})
+        verbs.update({name: "replace" for name in ("gzip", "gunzip", "bzip2", "bunzip2", "xz", "unxz", "zstd")})
         inline = name == "sed" and any(isinstance(a, Field) and a.text.startswith(("-i", "--in-place")) for a in plain)
+        inline = inline or name in ("perl", "ruby") and any(
+            isinstance(a, Field) and re.match(r"-[0-9acdlnpswtTuUWX]*i", a.text) for a in plain)
         if name in verbs or inline:
             every_match(verbs.get(name, "edit"))
             if name in ("rm", "unlink", "rmdir", "shred", "tee"):
@@ -1004,40 +1014,18 @@ def unknown_target(target, verb):
                   "Write the path out." % (shorten(text), verb))
 
 
-def options(args, *valued):
-    """Splits arguments into options and the rest. `valued` options take the next argument."""
-    found, rest, args = [], [], list(args)
-    while args:
-        arg = args.pop(0)
-        if isinstance(arg, Mystery) or not arg.text.startswith("-") or arg.text == "-":
-            rest.append(arg)
-        elif arg.text == "--":
-            return found, rest + args
-        elif arg.text.startswith("--"):
-            name, _, value = arg.text.partition("=")
-            if value:
-                found.append((name, Field(value)))
-            else:
-                found.append((name, args.pop(0) if name in valued and args else None))
-        else:
-            letters = arg.text[1:]
-            for place, letter in enumerate(letters):
-                if "-" + letter in valued:
-                    after = letters[place + 1 :]
-                    found.append(("-" + letter, Field(after) if after else args.pop(0) if args else None))
-                    break
-                found.append(("-" + letter, None))
-            if len(letters) > 1:
-                found.append((arg.text, None))
-    return found, rest
-
-
 WRAPPERS = {  # commands that run another command, with their options that take a value
     "sudo": ("-u", "-g", "-h", "-p", "-C", "-T", "-U", "-D", "-R", "--user", "--group"), "doas": ("-u", "-C"),
     "command": (), "builtin": (), "exec": ("-a",), "nohup": (), "setsid": (), "caffeinate": ("-t", "-w"),
     "nice": ("-n",), "ionice": ("-c", "-n", "-p"), "stdbuf": ("-i", "-o", "-e"), "time": ("-f", "-o"),
+    "busybox": (), "toybox": (), "chronic": (), "unbuffer": (), "arch": (), "fakeroot": ("-l", "-s", "-i", "-b"),
+    "strace": ("-o", "-e", "-p", "-s", "-a", "-u", "-E", "-P", "-I", "-O", "-S"), "ltrace": ("-o", "-e", "-p", "-s", "-a", "-u"),
+    "taskset": ("-c", "--cpu-list"), "xvfb-run": ("-e", "-f", "-n", "-p", "-s"),
+    "systemd-run": ("-p", "-u", "-E", "-H", "-M", "--unit", "--property", "--setenv", "--description", "--slice"),
+    "npx": ("-p", "--package"), "bunx": (), "pnpx": (),
     "timeout": ("-s", "-k", "--signal", "--kill-after"), "gtimeout": ("-s", "-k"), "env": ("-u", "--unset"),
 }
+RUNS = {("npm", "exec"), ("npm", "x"), ("pnpm", "exec"), ("pnpm", "dlx"), ("yarn", "exec"), ("yarn", "dlx"), ("bun", "x")}
 
 
 def unwrap(args):
@@ -1045,9 +1033,12 @@ def unwrap(args):
     args = list(args)
     while args and isinstance(args[0], Field):
         name = args[0].text.rsplit("/", 1)[-1]
+        if len(args) > 1 and isinstance(args[1], Field) and (name, args[1].text) in RUNS:
+            args, name = args[1:], "npx"
         if name not in WRAPPERS:
             break
         rest, valued = args[1:], WRAPPERS[name]
+        given = {arg.text for arg in rest if isinstance(arg, Field)}
         while rest and isinstance(rest[0], Field) and rest[0].text.startswith("-"):
             option = rest.pop(0).text
             if option in ("-D", "--chdir", "-C") and name in ("sudo", "env") or option.startswith(
@@ -1060,7 +1051,9 @@ def unwrap(args):
         if name == "env":
             while rest and isinstance(rest[0], Field) and re.match(r"\w+=", rest[0].text):
                 rest.pop(0)
-        if name in ("timeout", "gtimeout") and rest:
+        if name in ("timeout", "gtimeout") and rest or name == "taskset" and rest and not given & {"-c", "--cpu-list"}:
             rest.pop(0)
+        if name in ("npx", "bunx", "pnpx") and rest and isinstance(rest[0], Field):
+            rest[0] = Field(re.sub(r"(?<=.)@.*", "", rest[0].text))  # `npx rimraf@5`
         args = rest
     return args

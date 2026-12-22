@@ -89,6 +89,11 @@ class Policy:
                      "do it themselves, or list the folder under \"also_allow\" in %s."
                      % (verb, show(place), show(self.project), SETTINGS))
 
+    def ask_within(self, place, verb):
+        """Raises Refuse unless this place is an allowed folder, or stands in one."""
+        if not any(core.under(folder, place) for folder in self.folders):
+            self.ask(place, verb)
+
     def ask_some(self, place, pattern, verb, everything, deep, without=()):
         """As `ask`, for things in a folder: children that match a pattern, or anything below it if `deep`.
 

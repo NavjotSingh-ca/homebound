@@ -11,6 +11,7 @@ the guarded files may have changed. Commands that homebound refuses are not run.
 import collections
 import os
 import random
+import shutil
 import signal
 import subprocess
 import sys
@@ -59,7 +60,27 @@ def simple(rng):
         "find %s -type f -not -path './.git/*' -delete" % p, "true", "false", "exit",
         "x=%s" % p, "x=%s; rm -rf \"$x\"" % p, "x=%s; rm -rf \"$x/%s\"" % (p, q), "x=$(pwd); rm -rf \"$x/%s\"" % p,
         "pushd %s > /dev/null" % p, "popd > /dev/null", "eval 'rm -rf %s'" % p, "trap 'rm -rf %s' EXIT" % p,
-    ])
+    ] + programs(rng, p, q))
+
+
+def programs(rng, p, q):
+    """Other programs that change files. z.tar holds z1 and z2/z3."""
+    return [
+        "tar -xf %s/z.tar -C %s" % (APP, p), "tar xf %s/z.tar" % APP, "tar xf z.tar --directory=%s" % p,
+        "tar -C %s -C %s -xf %s/z.tar" % (p, q, APP), "tar -cf %s z.tar" % p, "tar czf %s -C / usr/bin/env" % p,
+        "gzip %s" % p, "gzip -f %s" % p, "gzip -rf %s" % p, "gzip -k %s" % p, "xz -f %s" % p, "bzip2 -f %s" % p,
+        "perl -pi -e s/x/y/ %s" % p, "perl -i.bak -pe s/x/y/ %s" % p, "sort -o %s /dev/null" % p,
+        "split -l 1 z.tar %s" % p, "csplit -s -f %s z.tar 1" % p, "mkfifo %s" % p,
+        "git -C %s clean -qfdx -e .homebound.json -e .git" % p, "git clean -qffdx -e .homebound.json",
+        "git clone -q %s/other %s" % (WORK, p), "git -C %s clone -q %s/other %s" % (p, WORK, q),
+        "git -C %s clone -q %s/other" % (p, WORK), "git -C %s init -q %s" % (WORK + "/other", p),
+        "git -C %s reset -q --hard" % p, "git -C %s stash -qu" % p, "git -C %s add -A" % p,
+        "bash <<'E'\nrm -rf %s\nE" % p, "bash <<E\nrm -rf %s\nE" % p, "bash <<< 'rm -rf %s'" % p,
+        "echo 'rm -rf %s' | bash" % p, "echo rm -rf %s | sh -s" % p, "x=\"rm -rf %s\"; $x" % p, "x='-rf %s'; rm $x" % p,
+        "x=rm; $x -rf %s" % p, "$NOTHING rm -rf %s" % p, "find %s -type f -exec gzip -f {} +" % p,
+        "flock /dev/null rm -rf %s" % p, "script -qc 'rm -rf %s' /dev/null" % p, "taskset 1 rm -rf %s" % p,
+        "rsync -a --remove-source-files %s/ %s" % (p, q), "CDPATH=%s; cd %s && rm -rf %s" % (p, rng.choice(NAMES), q),
+    ]
 
 
 def command(rng, depth=0):
@@ -86,6 +107,9 @@ def build(rng):
                  WORK + "/other/a", WORK + "/other/d.txt", WORK + "/home/b", WORK + "/app-old/c"):
         with open(file, "w") as made:
             made.write("{}")
+    for folder in (WORK + "/other", WORK + "/app-old"):  # git works on these for real
+        shutil.copytree("/work-template", folder + "/.git")
+    shutil.copy("/work-template/z.tar", APP + "/z.tar")
     for side in ["app"] * 14 + ["out"] * 6:
         spot = rng.choice(folders[side]) + "/" + rng.choice(NAMES)
         if os.path.lexists(spot):
@@ -100,6 +124,17 @@ def build(rng):
         else:
             target = path(rng, 3)
             os.symlink(target.replace("~", WORK + "/home").replace("$HOME", WORK + "/home").replace("$PWD", APP), spot)
+
+
+def template():
+    """What each round starts with: the data of an empty git project, and an archive."""
+    subprocess.run(["git", "init", "-q", "--bare", "/work-template"], check=True)
+    subprocess.run(["git", "-C", "/work-template", "config", "core.bare", "false"], check=True)
+    os.makedirs(WORK + "/z2")
+    for name in ("z1", "z2/z3"):
+        with open(WORK + "/" + name, "w") as made:
+            made.write("z")
+    subprocess.run(["tar", "-cf", "/work-template/z.tar", "-C", WORK, "z1", "z2"], check=True)
 
 
 def look():
@@ -131,6 +166,8 @@ def inside(rounds, seed):
 
     rng, count, escaped = random.Random(seed), collections.Counter(), 0
     environment = {"HOME": WORK + "/home", "CLAUDE_PROJECT_DIR": APP, "PATH": "/usr/bin:/usr/sbin"}
+    os.environ["PATH"] = environment["PATH"]
+    template()
     for number in range(rounds):
         build(rng)
         text = command(rng)
@@ -169,7 +206,7 @@ def main():
     rounds = int(sys.argv[1]) if len(sys.argv) > 1 else 2000
     seed = int(sys.argv[2]) if len(sys.argv) > 2 else random.randrange(10**6)
     with tempfile.TemporaryDirectory(prefix="homebound-fuzz-") as sealed:
-        for name in ("usr", "homebound", "work", "dev", "proc"):
+        for name in ("usr", "homebound", "work", "work-template", "dev", "proc"):
             os.mkdir(os.path.join(sealed, name))
         for name in ("bin", "lib", "lib64"):
             os.symlink("usr/" + name, os.path.join(sealed, name))
@@ -190,7 +227,7 @@ def main():
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--inside"]:
         # Refuse to run anywhere but in the sealed folder, whose only entries are the ones made above.
-        if set(os.listdir("/")) != {"usr", "homebound", "work", "dev", "proc", "bin", "lib", "lib64"}:
+        if set(os.listdir("/")) != {"usr", "homebound", "work", "work-template", "dev", "proc", "bin", "lib", "lib64"}:
             sys.exit("this is not the sealed folder")
         sys.exit(inside(int(sys.argv[2]), int(sys.argv[3])))
     sys.exit(main())
