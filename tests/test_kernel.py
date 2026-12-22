@@ -65,7 +65,12 @@ class KernelTest(unittest.TestCase):
                                 mine = core.resolve(core.MAX_LINKS, core.read_link, last, place, core.pieces(text))
                             except core.Unclear:
                                 self.fail("no answer for %r from %s, but the system opened it" % (text, start))
-                            found = os.lstat("/" + "/".join(mine))
+                            try:
+                                found = os.lstat("/" + "/".join(mine))
+                            except OSError as error:
+                                links = {f: os.readlink(f) for d, ds, fs in os.walk(top) for f in
+                                         (os.path.join(d, n) for n in ds + fs) if os.path.islink(f)}
+                                self.fail("%s: %r from %s, last piece: %s\nlinks: %r" % (error, text, start, last, links))
                             self.assertEqual(
                                 (real.st_dev, real.st_ino), (found.st_dev, found.st_ino), (start, text, last, mine)
                             )

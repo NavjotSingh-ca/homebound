@@ -18,6 +18,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 #   app/latest -> build         a link that stays inside
 #   app/build/up -> ../..       a link out of the project, one folder down
 #   app-old/, other/            next to the project
+#   back -> app                 a link into the project, next to it
 ALLOWED = r"""
 rm -rf build
 rm -rf ./build/ node_modules
@@ -179,6 +180,8 @@ bash -lc "cd .. && rm -rf other"
 sh -c "rm -rf $UNKNOWN_THING/x"
 eval "rm -rf ../other"
 trap 'rm -rf ../other' EXIT
+(trap 'rm -rf other' EXIT && cd ..); ls
+trap 'rm -rf other' EXIT; cd .. && exit
 rm -rf {build,../other}
 rm -rf {1..3}/../../other
 ln -s / rootlink && rm -rf rootlink/etc
@@ -221,6 +224,7 @@ cp src/a.py shared
 cp src/a.py shared/new.txt
 cp -t ../other src/a.py
 ln -s @APP/src ~/link
+ln -sfn src @APP/../back
 install -m 755 src/a.py ../other/
 echo hi > ~/.bashrc
 echo hi > ../other/keep.txt
@@ -266,6 +270,7 @@ class Project(unittest.TestCase):
         os.symlink("../other", self.app + "/shared")
         os.symlink("build", self.app + "/latest")
         os.symlink("../..", self.app + "/build/up")
+        os.symlink("app", self.base + "/back")
         self.environment = {"HOME": self.home, "CLAUDE_PROJECT_DIR": self.app}
 
     def fill(self, text):

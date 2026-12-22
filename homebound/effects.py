@@ -114,7 +114,8 @@ def braces(field):
 
 class Shell:
     def __init__(self, policy, folder):
-        self.policy, self.calls, self.traps = policy, 0, []
+        self.policy, self.calls = policy, 0
+        self.traps, self.exits = [], []  # what `trap` holds, and what was known where this shell may exit
         self.start = State(frozenset([folder]), {}, frozenset(), {})
 
     # ── Entry ──
@@ -128,9 +129,7 @@ class Shell:
                 raise Refuse("homebound cannot read this command (%s), and it seems to delete, move or overwrite "
                              "files. Split it into simpler commands." % error)
             return
-        end = join(*self.script(script, self.start)) or self.start
-        while self.traps:  # these run when the command ends
-            self.nested(self.traps.pop(), end)
+        self.apart(lambda: self.script(script, self.start), self.start)
 
     def check_path(self, text, verb):
         """Raises Refuse if a file at this path may not be changed."""
@@ -141,6 +140,14 @@ class Shell:
         if DELETES.search(source):
             raise Refuse("`%s` seems to delete, move or overwrite files in a way homebound cannot follow. "
                          "Run that part as a plain command." % shorten(source))
+
+    def apart(self, run, state):
+        """Follows what runs in a shell of its own. What it learns stays there, and its traps run when it ends."""
+        outer, self.traps, self.exits = (self.traps, self.exits), [], []
+        end = join(*(run() or ()), *self.exits) or state
+        while self.traps:
+            self.nested(self.traps.pop(), end)
+        self.traps, self.exits = outer
 
     # ── Control flow. Each returns the state if it succeeds and the state if it fails. ──
 
@@ -156,7 +163,7 @@ class Shell:
             if before is None:
                 after = (None, None)
             elif background:
-                self.node(node, before.copy())
+                self.apart(lambda: self.node(node, before), before)
                 after = (before, None)
             else:
                 after = self.node(node, before)
@@ -175,9 +182,9 @@ class Shell:
             before = None
             for stage in node.stages:
                 if isinstance(stage, Simple):
-                    self.simple(stage, state.copy(), before)
+                    self.apart(lambda: self.simple(stage, state, before), state)
                 else:
-                    self.node(stage, state.copy())
+                    self.apart(lambda: self.node(stage, state), state)
                 before = stage
             return state, state
         for redirect in node.redirects:
@@ -196,7 +203,7 @@ class Shell:
         return bad, good
 
     def do_subshell(self, node, state):
-        self.script(node.scripts[0], state.copy())
+        self.apart(lambda: self.script(node.scripts[0], state), state)
         return state, state
 
     def do_function(self, node, state):
@@ -272,7 +279,7 @@ class Shell:
         """Follows the commands inside $(...), and looks at what else a word may hide."""
         for part in word.parts if word else ():
             if isinstance(part, Sub):
-                self.script(part.script, state.copy())
+                self.apart(lambda: self.script(part.script, state), state)
             elif isinstance(part, Unknown) and ("$(" in part.source or "`" in part.source):
                 self.hidden(part.source)
 
@@ -454,6 +461,7 @@ class Shell:
         return state.copy(folders=None), state
 
     def run_exit(self, args, state, before):
+        self.exits.append(state)
         return None, None
 
     run_return = run_exit
@@ -512,7 +520,8 @@ class Shell:
                     self.hidden(body.source)
                 else:
                     # Only exported variables get through, and homebound does not track which those are.
-                    self.nested(body.text, state.copy(values={name: None for name in state.values}, functions={}))
+                    inner = state.copy(values={name: None for name in state.values}, functions={})
+                    self.apart(lambda: self.nested(body.text, inner), inner)
                 return
 
     run_sh = run_zsh = run_dash = run_ksh = run_bash
@@ -634,6 +643,10 @@ class Shell:
             to, sources = rest[-1], rest[:-1]
             whole = any(name in ("-T", "--no-target-directory") for name, _ in found)
             folder = len(sources) > 1 or (not whole and self.is_folder(to, state))
+            if links and any(name in ("-n", "-h", "--no-dereference") for name, _ in found):
+                # `ln -sfn` replaces a link, where plain `ln -s` would put the new one into the folder behind it.
+                self.known(to, "write to")
+                self.change(Field(to.text.rstrip("/"), to.active), state, core.STAY, "write to")
         if moves:
             for source in sources:
                 self.change(source, state, core.STAY, "move")
