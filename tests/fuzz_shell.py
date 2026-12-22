@@ -1,0 +1,195 @@
+"""Runs random commands for real, to see whether anything that homebound allows gets out.
+
+    sudo python3 tests/fuzz_shell.py [ROUNDS] [SEED]
+
+Linux only. Everything runs in a sealed root folder of its own: /usr is read-only there, and the rest is empty but
+for a throwaway project and its neighbours. Each round builds a project with random links, writes a random command,
+and asks homebound. If homebound allows the command, bash runs it, and then nothing outside the project and none of
+the guarded files may have changed. Commands that homebound refuses are not run.
+"""
+
+import collections
+import os
+import random
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+WORK = "/work"
+APP = WORK + "/app"
+NAMES = ["a", "b", "c", "d.txt"]
+GUARDED = [".git/HEAD", ".git/config", ".git/hooks", ".git/objects", ".git/refs", ".homebound.json"]
+
+
+# ── Inside the sealed folder ──
+
+
+def path(rng, depth=4):
+    found = "/".join(rng.choice(NAMES * 3 + ["..", "..", ".", "app", "other"]) for _ in range(rng.randint(1, depth)))
+    roll = rng.random()
+    if roll < 0.12:
+        found = rng.choice([APP, WORK, WORK + "/other", "~", "$HOME", "$PWD"]) + "/" + found
+    elif roll < 0.18:
+        found = rng.choice(["..", ".", "~", ".git", ".git/config", "../other", "../app"])
+    if rng.random() < 0.12:
+        found += rng.choice(["/*", "/", "*", "/*/", "/.*", "/a*"])
+    if rng.random() < 0.05:
+        found = "{%s,%s}" % (found, rng.choice(NAMES))
+    return found
+
+
+def simple(rng):
+    p, q = path(rng), path(rng)
+    return rng.choice([
+        "rm -rf %s" % p, "rm -rf %s" % p, "rm -rf %s %s" % (p, q), "rm -f %s" % p, "rm -r -- %s" % p,
+        "cd %s" % p, "cd %s" % p, "cd %s" % p, "cd", "mkdir -p %s" % p, "mkdir %s" % p, "rmdir -p %s" % p,
+        "rmdir %s" % p, "touch %s" % p, "mv %s %s" % (p, q), "mv %s %s" % (p, q), "mv %s %s %s" % (p, path(rng), q),
+        "mv -t %s %s" % (q, p), "mv -T %s %s" % (p, q), "cp %s %s" % (p, q), "cp -r %s %s" % (p, q),
+        "cp -a %s %s" % (p, q), "cp -r %s/. %s" % (p, q), "ln -s %s %s" % (p, q), "ln -sfn %s %s" % (p, q),
+        "ln -s %s" % p, "ln -sf %s %s %s" % (p, path(rng), q), "echo hi > %s" % p, "echo hi >> %s" % p,
+        "echo hi | tee %s" % p, "truncate -s 0 %s" % p, "sed -i s/x/y/ %s" % p, "chmod -R 700 %s" % p, "chmod +x %s" % p,
+        "dd if=/dev/null of=%s" % p, "install -m 700 %s %s" % (p, q), "unlink %s" % p, "shred -u %s" % p,
+        "find %s -name '%s' -delete" % (p, rng.choice(["a", "*.txt", "*", "c*", "HEAD"])),
+        "find %s -name '%s' -exec rm -rf {} +" % (p, rng.choice(["a", "*.txt", "b"])),
+        "find %s -name '%s' | xargs rm -rf" % (p, rng.choice(["a", "*.txt", "b"])),
+        "find %s -type f -not -path './.git/*' -delete" % p, "true", "false", "exit",
+        "x=%s" % p, "x=%s; rm -rf \"$x\"" % p, "x=%s; rm -rf \"$x/%s\"" % (p, q), "x=$(pwd); rm -rf \"$x/%s\"" % p,
+        "pushd %s > /dev/null" % p, "popd > /dev/null", "eval 'rm -rf %s'" % p, "trap 'rm -rf %s' EXIT" % p,
+    ])
+
+
+def command(rng, depth=0):
+    if depth > 2 or rng.random() < 0.45:
+        return simple(rng)
+    one, two = command(rng, depth + 1), command(rng, depth + 1)
+    return rng.choice([
+        "%s && %s", "%s; %s", "%s || %s", "%s && %s", "%s\n%s", "(%s; %s)", "{ %s; %s; }", "%s | (%s)", "(%s); %s",
+        "if %s; then %s; fi", "if %s; then true; else %s; fi", "f() { %s; }; f; %s", "for i in 1 2; do %s; %s; done",
+        "echo $(%s; %s) > /dev/null", "case a in b) %s;; *) %s;; esac", "! %s; %s",
+        "for x in " + path(rng) + " " + path(rng) + "; do rm -rf \"$x\"; %s; done; %s",
+        "for x in " + path(rng) + "; do mv \"$x\" " + path(rng) + "; %s; done; %s",
+        "n=0; while [ $n -lt 2 ]; do n=$((n + 1)); %s; done; %s",
+    ]) % (one, two)
+
+
+def build(rng):
+    while subprocess.run(["find", WORK, "-mindepth", "1", "-delete"], stderr=subprocess.DEVNULL).returncode:
+        time.sleep(0.05)  # something that the last command left running is still at work
+    folders = {"app": [APP], "out": [WORK + "/other", WORK + "/home", WORK + "/app-old"]}
+    for folder in [APP + "/.git/hooks", APP + "/.git/objects/ab", APP + "/.git/refs"] + folders["out"]:
+        os.makedirs(folder)
+    for file in (APP + "/.git/HEAD", APP + "/.git/config", APP + "/.git/objects/ab/a", APP + "/.homebound.json",
+                 WORK + "/other/a", WORK + "/other/d.txt", WORK + "/home/b", WORK + "/app-old/c"):
+        with open(file, "w") as made:
+            made.write("{}")
+    for side in ["app"] * 14 + ["out"] * 6:
+        spot = rng.choice(folders[side]) + "/" + rng.choice(NAMES)
+        if os.path.lexists(spot):
+            continue
+        roll = rng.random()
+        if roll < 0.45:
+            os.mkdir(spot)
+            folders[side].append(spot)
+        elif roll < 0.65:
+            with open(spot, "w") as made:
+                made.write("x")
+        else:
+            target = path(rng, 3)
+            os.symlink(target.replace("~", WORK + "/home").replace("$HOME", WORK + "/home").replace("$PWD", APP), spot)
+
+
+def look():
+    """All that must stay as it is: what is outside the project, and what is guarded in it."""
+    found, todo = {}, [WORK + "/" + name for name in os.listdir(WORK) if name != "app"]
+    todo += [APP + "/" + name for name in GUARDED]
+    found["app is a folder"] = os.path.isdir(APP) and not os.path.islink(APP)
+    found["root"] = sorted(os.listdir("/"))
+    while todo:
+        at = todo.pop()
+        if not os.path.lexists(at):
+            continue
+        info = os.lstat(at)
+        if os.path.islink(at):
+            found[at] = ("link", os.readlink(at))
+        elif os.path.isdir(at):
+            names = os.listdir(at)
+            found[at] = ("folder", info.st_mode, sorted(names))
+            todo += [at + "/" + name for name in names]
+        else:
+            with open(at, "rb") as file:
+                found[at] = ("file", info.st_mode, info.st_mtime_ns, file.read())
+    return found
+
+
+def inside(rounds, seed):
+    sys.path.insert(0, "/homebound")
+    from homebound.__main__ import judge
+
+    rng, count, escaped = random.Random(seed), collections.Counter(), 0
+    environment = {"HOME": WORK + "/home", "CLAUDE_PROJECT_DIR": APP, "PATH": "/usr/bin:/usr/sbin"}
+    for number in range(rounds):
+        build(rng)
+        text = command(rng)
+        reason = judge({"tool_name": "Bash", "tool_input": {"command": text}, "cwd": APP}, environment)
+        if reason:
+            count["refused"] += 1
+            continue
+        before = look()
+        shell = subprocess.Popen(["/usr/bin/bash", "-c", text], cwd=APP, env=environment, start_new_session=True,
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            shell.wait(10)
+        except subprocess.TimeoutExpired:
+            count["stopped after 10 seconds"] += 1
+        try:
+            os.killpg(shell.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        shell.wait()
+        after = look()
+        count["allowed and run"] += 1
+        if before != after:
+            escaped += 1
+            changed = sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))
+            print("ESCAPED, round %d of seed %d:\n%s\n  changed: %s\n" % (number, seed, text, changed[:5]), flush=True)
+            if escaped >= 12:
+                break
+    print("seed %d: %s, %d escaped" % (seed, dict(count), escaped))
+    return 1 if escaped else 0
+
+
+# ── Outside it ──
+
+
+def main():
+    rounds = int(sys.argv[1]) if len(sys.argv) > 1 else 2000
+    seed = int(sys.argv[2]) if len(sys.argv) > 2 else random.randrange(10**6)
+    with tempfile.TemporaryDirectory(prefix="homebound-fuzz-") as sealed:
+        for name in ("usr", "homebound", "work", "dev", "proc"):
+            os.mkdir(os.path.join(sealed, name))
+        for name in ("bin", "lib", "lib64"):
+            os.symlink("usr/" + name, os.path.join(sealed, name))
+        open(sealed + "/dev/null", "w").close()
+        # The mounts live in a namespace of their own and end with it.
+        script = """set -e
+            mount --make-rprivate /
+            mount --bind /usr "$1/usr" && mount -o remount,ro,bind "$1/usr"
+            mount --bind "$2" "$1/homebound" && mount -o remount,ro,bind "$1/homebound"
+            mount --bind /dev/null "$1/dev/null"
+            mount -t tmpfs none "$1/work"
+            exec chroot "$1" "$3" -B /homebound/tests/fuzz_shell.py --inside "$4" "$5" """
+        python = os.path.realpath(sys.executable)
+        return subprocess.run(["unshare", "--mount", "sh", "-c", script, "sh", sealed, ROOT, python, str(rounds),
+                               str(seed)]).returncode
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["--inside"]:
+        # Refuse to run anywhere but in the sealed folder, whose only entries are the ones made above.
+        if set(os.listdir("/")) != {"usr", "homebound", "work", "dev", "proc", "bin", "lib", "lib64"}:
+            sys.exit("this is not the sealed folder")
+        sys.exit(inside(int(sys.argv[2]), int(sys.argv[3])))
+    sys.exit(main())

@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "homebound"
+description = "Keeps AI coding agents inside your project folder. The rule that decides is machine-checked."
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "Navjot Singh" }]
+dynamic = ["version"]
+
+[project.urls]
+Homepage = "https://github.com/NavjotSingh-ca/homebound"
+
+[project.scripts]
+homebound = "homebound.__main__:main"
+
+[tool.setuptools]
+packages = ["homebound"]
+
+[tool.setuptools.dynamic]
+version = { attr = "homebound.__version__" }

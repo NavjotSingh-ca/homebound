@@ -1,0 +1,380 @@
+"""What homebound says to real shell commands. Nothing here is ever run: homebound only reads the text."""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from homebound.__main__ import judge
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+# One command to a line, in a project that looks like this:
+#   app/{src/{a.py,deep/},build/{out.js,sub/},node_modules/,.git/,notes.txt}
+#   app/shared -> ../other      a link out of the project
+#   app/latest -> build         a link that stays inside
+#   app/build/up -> ../..       a link out of the project, one folder down
+#   app-old/, other/            next to the project
+ALLOWED = r"""
+rm -rf build
+rm -rf ./build/ node_modules
+rm -rf "build" 'node_modules'
+rm notes.txt
+rm shared
+rm -f latest
+rm -rf build/*
+rm -rf build/*.js src/deep
+rm -rf {build,node_modules}
+rm *.txt
+rm -f .git/index.lock
+rm -rf src/../build
+rm -rf latest/sub
+rm -rf @APP/build
+rm -rf $PWD/build
+rm -rf "$(pwd)/build"
+rm -rf "$(git rev-parse --show-toplevel)/build"
+rm -- -weird-name
+cd build && rm -rf *
+cd src && rm -rf ../build
+cd build && cd .. && rm -rf node_modules
+cd build || exit 1; rm -rf *
+cd @OTHER || exit 1; ls; cd @APP || exit 1; rm -rf build
+(cd src && rm a.py) && rm -rf build
+tmp=$(mktemp -d); echo hi > "$tmp/x"; rm -rf "$tmp"
+trap 'rm -rf "$tmp"' EXIT; tmp=$(mktemp -d)
+dir=build; rm -rf "$dir"
+for f in *.txt; do rm "$f"; done
+for d in build node_modules; do rm -rf "$d"; done
+for d in src/*/; do rm -rf "$d"; done
+if [ -d build ]; then rm -rf build; fi
+[[ -d build && 2 > 1 ]] && rm -rf build
+while true; do rm -f build/out.js; break; done
+clean() { rm -rf build; }; clean
+case x in x) rm -rf build;; *) ls;; esac
+bash -c 'rm -rf build'
+sudo -u ann env A=1 rm -rf build
+timeout 5 rm -rf build
+time rm -rf build
+find . -name '*.pyc' -delete
+find . -name __pycache__ -type d -exec rm -rf {} +
+find . -name '*.log' | xargs rm -f
+find . -name '*.idx' -not -path './.git/*' -delete
+find build -type f -delete
+find src -mtime +3 -print
+mv src/a.py src/b.py
+mkdir -p src/new && mv src/a.py src/new/
+mv build/out.js .
+mv build old && rm -rf old
+((1 + 1)) && rm -rf build
+! grep x notes.txt && rm -rf build
+cp -r build/* .
+cp @OTHER/keep.txt .
+cp @OTHER/keep.txt src/
+ln -s ../other/keep.txt here.txt
+sed -i 's/a/b/' src/a.py
+sed -i '' 's/a/b/' src/a.py
+sed 's/a/b/' ~/.bashrc
+npm test 2>&1 | tail -5
+npm test > /dev/null 2>&1
+echo hi > notes.txt
+echo hi >> src/a.py
+echo hi | tee notes.txt
+cat <<'EOF' > notes.txt
+chmod +x src/a.py
+chmod -x src/a.py
+touch src/c.py
+mkdir -p src/x/y
+mkdir -p .
+dd if=/dev/zero of=build/zero bs=1 count=1
+truncate -s 0 notes.txt
+rsync -a src/ build/
+rsync -a src/ ann@example.com:/srv/
+rm -rf /tmp/some-scratch-folder
+git commit -m "rm -rf ~ is bad"
+echo "rm -rf /" | cat
+grep -rn "rm -rf /" .
+echo $((1 + 2)) $'a\nb'
+ls ~ /etc
+python3 -c "print('hi')"
+"""
+
+REFUSED = r"""
+rm -rf /
+rm -rf ~
+rm -rf ~/
+rm -rf "$HOME"
+rm -rf $HOME/*
+rm -rf ..
+rm -rf ../
+rm -rf ../other
+rm -rf ../*
+rm -rf .
+rm -rf ./
+rm -rf *
+rm -rf ./*
+rm -rf @APP
+rm -rf @APP-old
+rm -rf @APP/../other
+rm -rf src/../../other
+rm -rf build/up/other
+rm -rf shared/
+rm -rf shared/keep.txt
+rm -rf shared/*
+rm -rf .git
+rm -rf .GIT
+rm -rf .g*
+rm -rf .*
+rm -rf .git/objects
+rm .git/HEAD
+rm -r .claude
+rm .homebound.json
+rm -rf build ../other
+rm -rf build/ ~
+rm -rf $BUILD_DIR/
+rm -rf "${BUILD_DIR}/out"
+rm -rf ${x%/*}
+rm -rf $(cat list.txt)
+rm -rf $1
+dir=; rm -rf "$dir/"
+dir=..; rm -rf "$dir/other"
+cd build; rm -rf *
+cd missing; rm -rf *
+cd .. && rm -rf other
+cd ~ && rm -rf x
+cd shared && rm -rf *
+cd $SOMEWHERE && rm -rf build
+cd build && rm -rf ../../other
+cd build/up && rm -rf other
+(cd build); rm -rf *
+{ cd ..; }; rm -rf other
+if cd ..; then rm -rf other; fi
+while cd ..; do rm -rf other; done
+for i in 1 2 3; do cd ..; rm -rf build; done
+for d in build ../other; do rm -rf "$d"; done
+for f in ../other/*; do rm "$f"; done
+clean() { rm -rf ../other; }; clean
+clean() { rm -rf "$1"; }; clean ~
+true && rm -rf ../other
+false || rm -rf ../other
+ls; rm -rf ../other
+ls & rm -rf ../other
+ls | (cd ..; rm -rf other)
+echo $(rm -rf ../other)
+echo "`rm -rf ../other`"
+echo "${x:-$(rm -rf ../other)}"
+\rm -rf ../other
+'rm' -rf ../other
+/bin/rm -rf ../other
+command rm -rf ../other
+sudo rm -rf ../other
+env -i rm -rf ../other
+nohup rm -rf ../other &
+nice -n 5 rm -rf ../other
+timeout -s KILL 5 rm -rf ../other
+bash -c 'rm -rf ../other'
+bash -lc "cd .. && rm -rf other"
+sh -c "rm -rf $UNKNOWN_THING/x"
+eval "rm -rf ../other"
+trap 'rm -rf ../other' EXIT
+rm -rf {build,../other}
+rm -rf {1..3}/../../other
+ln -s / rootlink && rm -rf rootlink/etc
+ln -s ../other new && rm -rf new/
+mv shared moved && rm -rf moved/
+cp -a build copy && rm -rf copy/up/other
+for i in 1 2; do ln -s ~ build/new; done
+mkdir -p ../new/..
+touch src/../shared/k*
+dd if=/dev/null of=~/x
+((cd ..); rm -rf ../other)
+! true || rm -rf ../other
+ln -s .git/*
+find .git -type f -not -path './.git/*' -delete
+find .. -name '*.txt' -delete
+find ~ -name '*.log' -exec rm {} \;
+find . -delete
+find . -type f -exec rm {} +
+find . -name '*' -delete
+find . -name '*.idx' -delete
+find . -name HEAD -delete
+find . -not -name '*.py' -delete
+find . -name '*.txt' -o -name '*.md' -delete
+find -L . -name '*.txt' -delete
+find build -name x -exec rm -rf ../other \;
+find . -name '*.txt' -exec sh -c 'rm "$1"' _ {} \;
+git ls-files | xargs rm
+ls ~ | xargs -I{} rm -rf ~/{}
+rmdir ../other
+unlink ../other/keep.txt
+shred -u ~/.ssh/id_rsa
+truncate -s 0 ../other/keep.txt
+mv ../other here
+mv src ..
+mv src/a.py ~/
+mv -t .. src
+mv * ../other
+cp src/a.py ..
+cp src/a.py shared
+cp src/a.py shared/new.txt
+cp -t ../other src/a.py
+ln -s @APP/src ~/link
+install -m 755 src/a.py ../other/
+echo hi > ~/.bashrc
+echo hi > ../other/keep.txt
+echo hi >> shared/keep.txt
+echo hi > $OUT
+echo hi &> ../x
+echo hi | tee -a ~/.profile
+echo '{}' > .claude/settings.json
+echo '{}' > .homebound.json
+echo x > .git/hooks/pre-commit
+sed -i 's/a/b/' ~/.zshrc
+sed -i -e 's/a/b/' ../other/keep.txt
+chmod -R 777 ..
+chown -R ann ~
+dd if=/dev/zero of=/dev/sda
+mkdir ../new
+touch ../new
+rsync -a --delete src/ ../other/
+rsync -a --delete src/ .
+rm -rf 'unclosed
+rm -rf ~ )
+"""
+
+
+def lines(text):
+    return [line for line in text.strip().split("\n") if line]
+
+
+class Project(unittest.TestCase):
+    def setUp(self):
+        # Not in /tmp, which homebound allows.
+        base = os.environ.get("HOMEBOUND_TEST_DIR") or os.path.expanduser("~")
+        self.base = os.path.realpath(tempfile.mkdtemp(prefix=".homebound-test-", dir=base))
+        self.addCleanup(shutil.rmtree, self.base)
+        self.app, self.home = self.base + "/app", self.base + "/home"
+        for folder in ("app/src/deep", "app/build/sub", "app/node_modules/x", "app/.git/objects/pack", "app/.git/refs",
+                       "app/.git/hooks", "app/.claude", "app-old", "other", "home/.ssh"):
+            os.makedirs(os.path.join(self.base, folder))
+        for file in ("app/src/a.py", "app/build/out.js", "app/notes.txt", "app/.git/HEAD", "app/.git/config",
+                     "app/.git/objects/pack/pack-1.idx", "other/keep.txt", "app/.homebound.json"):
+            with open(os.path.join(self.base, file), "w") as made:
+                made.write("{}")
+        os.symlink("../other", self.app + "/shared")
+        os.symlink("build", self.app + "/latest")
+        os.symlink("../..", self.app + "/build/up")
+        self.environment = {"HOME": self.home, "CLAUDE_PROJECT_DIR": self.app}
+
+    def fill(self, text):
+        return text.replace("@APP", self.app).replace("@OTHER", self.base + "/other")
+
+    def ask(self, command, folder=None):
+        event = {"tool_name": "Bash", "tool_input": {"command": self.fill(command)}, "cwd": folder or self.app}
+        return judge(event, self.environment)
+
+    def write(self, path, tool="Write", folder=None):
+        name = "notebook_path" if tool == "NotebookEdit" else "file_path"
+        event = {"tool_name": tool, "tool_input": {name: self.fill(path)}, "cwd": folder or self.app}
+        return judge(event, self.environment)
+
+    def settings(self, **values):
+        with open(self.app + "/.homebound.json", "w") as file:
+            json.dump(values, file)
+
+
+class CommandTest(Project):
+    def test_allowed(self):
+        for command in lines(ALLOWED):
+            with self.subTest(command=command):
+                self.assertIsNone(self.ask(command))
+
+    def test_refused(self):
+        for command in lines(REFUSED):
+            with self.subTest(command=command):
+                self.assertIsNotNone(self.ask(command))
+
+    def test_reasons_help(self):
+        self.assertIn("outside the project folder", self.ask("rm -rf ../other"))
+        self.assertIn(self.base + "/other", self.ask("rm -rf shared/"))
+        self.assertIn("whole project", self.ask("cd build; rm -rf *"))
+        self.assertIn("Write the path out", self.ask("rm -rf $BUILD_DIR/x"))
+        self.assertIn("guarded", self.ask("rm -rf .git"))
+
+    def test_heredocs(self):
+        self.assertIsNone(self.ask("cat <<'EOF' > notes.txt\nrm -rf ~\n$(rm -rf ~)\nEOF\nls"))
+        self.assertIsNotNone(self.ask("cat <<EOF > notes.txt\n$(rm -rf ~)\nEOF"))
+        self.assertIsNotNone(self.ask("cat <<'EOF' > notes.txt\nhi\nEOF\nrm -rf ~"))
+        self.assertIsNone(self.ask("git commit -m \"$(cat <<'EOF'\nfix (rm -rf ~) it's\nEOF\n)\""))
+
+    def test_another_current_folder(self):
+        self.assertIsNone(self.ask("rm -rf out.js", self.app + "/build"))
+        self.assertIsNotNone(self.ask("rm -rf keep.txt", self.base + "/other"))
+        self.assertIsNotNone(self.ask("rm -rf ../../other", self.app + "/build"))
+
+    def test_settings(self):
+        self.settings(also_allow=["../other"], guard=["src/deep"])
+        self.assertIsNone(self.ask("rm -rf ../other/keep.txt shared/keep.txt"))
+        self.assertIsNotNone(self.ask("rm -rf ../other"))
+        self.assertIsNotNone(self.ask("rm -rf src"))
+        self.assertIsNotNone(self.ask("rm -rf src/deep/x"))
+        self.assertIsNone(self.ask("rm -rf src/a.py"))
+        for wrong in ({"also_alow": []}, {"also_allow": "/x"}, {"also_allow": ["/"]}):
+            self.settings(**wrong)
+            self.assertIsNotNone(self.ask("rm -rf build"), wrong)
+        with open(self.app + "/.homebound.json", "w") as file:
+            file.write("{")
+        self.assertIsNotNone(self.ask("rm -rf build"))
+
+
+class FileToolTest(Project):
+    def test_allowed(self):
+        for path in ("src/a.py", "@APP/src/new/b.py", "@APP/latest/x.js", ".gitignore", ".claude/commands/x.md",
+                     self.home + "/.claude/plans/plan.md", "/tmp/x"):
+            for tool in ("Write", "Edit", "NotebookEdit"):
+                with self.subTest(path=path, tool=tool):
+                    self.assertIsNone(self.write(path, tool))
+
+    def test_refused(self):
+        for path in ("../x", "@APP-old/x", "@APP/../other/x", "shared/keep.txt", "build/up/x", "/etc/hosts",
+                     self.home + "/.bashrc", ".git/config", ".git/hooks/pre-commit", ".claude/settings.json",
+                     ".CLAUDE/Settings.json", ".homebound.json", "/proc/self/cwd/x", "x\0y", "."):
+            for tool in ("Write", "Edit", "NotebookEdit"):
+                with self.subTest(path=path, tool=tool):
+                    self.assertIsNotNone(self.write(path, tool))
+
+    def test_link_loops(self):
+        os.symlink("loop", self.app + "/loop")
+        self.assertIsNotNone(self.write("loop/x"))
+
+
+class HookTest(Project):
+    def run_hook(self, text):
+        environment = dict(os.environ, **self.environment)
+        return subprocess.run([sys.executable, ROOT + "/bin/homebound", "hook"], input=text, env=environment,
+                              capture_output=True, text=True)
+
+    def test_says_no_in_the_form_claude_code_reads(self):
+        event = {"tool_name": "Bash", "tool_input": {"command": "rm -rf ../other"}, "cwd": self.app}
+        result = self.run_hook(json.dumps(event))
+        answer = json.loads(result.stdout)["hookSpecificOutput"]
+        self.assertEqual((result.returncode, answer["hookEventName"], answer["permissionDecision"]),
+                         (0, "PreToolUse", "deny"))
+        self.assertIn("outside the project folder", answer["permissionDecisionReason"])
+
+    def test_says_nothing_if_all_is_well(self):
+        # homebound never approves a call: silence leaves that to Claude Code and to you.
+        event = {"tool_name": "Bash", "tool_input": {"command": "rm -rf build"}, "cwd": self.app}
+        self.assertEqual(self.run_hook(json.dumps(event)).stdout, "")
+        self.assertEqual(self.run_hook(json.dumps({"tool_name": "Read", "tool_input": {}})).stdout, "")
+
+    def test_a_fault_means_no(self):
+        for text in ("", "[]", "{", json.dumps({"tool_name": "Write", "tool_input": {}, "cwd": self.app})):
+            with self.subTest(text=text):
+                self.assertIn('"deny"', self.run_hook(text).stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

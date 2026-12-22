@@ -1,0 +1,129 @@
+-- The rule that homebound runs, as a program. homebound/core.py is the same program in Python, function by function.
+
+from homebound.Kernel use Disk, Entry, Last, Piece, Place, dot, follow, link, name, plain, stay, up
+from Prim use Unit, ⊥
+from Prim.Native.Nat use suc, zero, ℕ
+from std.Bool use Bool, cond, false, true
+from std.HLevel use Discrete
+from std.List use List, List-discrete, map, nil≢cons, tail-eq_of_cons-eq, [], ◌++◌, ◌∷◌
+from std.Logic use ite, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, ◌≡◌
+
+mod _ {Name : Type 0} where
+  -- ── Where does a path end? ──
+
+  unfoldable pub above : Place Name → Place Name
+  above [] = []
+  above (n ∷ p) = p
+
+  -- Is this link left alone? Only as the last piece, for a command that stays.
+  unfoldable pub left-alone : Last → List (Piece Name) → Bool
+  left-alone follow rest = false
+  left-alone stay [] = true
+  left-alone stay (x ∷ rest) = false
+
+  unfoldable pub start : Bool → Place Name → Place Name
+  start true p = []
+  start false p = p
+
+  -- `onward` says how to go on after a link.
+  unfoldable pub pass : Disk Name → Last → (Place Name → List (Piece Name) → Option (Place Name))
+      → Place Name → List (Piece Name) → Option (Place Name)
+  pass disk l onward p [] = some p
+  pass disk l onward p (dot ∷ rest) = pass disk l onward p rest
+  pass disk l onward p (up ∷ rest) = pass disk l onward (above p) rest
+  pass disk l onward p (name n ∷ rest) =
+    meet (left-alone l rest) (disk (n ∷ p)) (pass disk l onward (n ∷ p) rest)
+    where
+      meet : Bool → Entry Name → Option (Place Name) → Option (Place Name)
+      meet true e further = some (n ∷ p)
+      meet false plain further = further
+      meet false (link absolute target) further = onward (start absolute p) (target ++ rest)
+
+  -- Follow at most `links` links, then give up.
+  unfoldable pub resolve : ℕ → Disk Name → Last → Place Name → List (Piece Name) → Option (Place Name)
+  resolve zero disk l = pass disk l (λ p rest. none)
+  resolve (suc links) disk l = pass disk l (resolve links disk l)
+
+-- ── Is that place allowed? ──
+
+-- `x` is `folder`, or somewhere below it.
+abbrev pub Under : {Name : Type 0} → Place Name → Place Name → Type 0
+Under {Name} folder x = (below : Place Name) × (x ≡ below ++ folder)
+
+-- `x` is somewhere below `folder`, and not `folder` itself.
+abbrev pub Inside : {Name : Type 0} → Place Name → Place Name → Type 0
+Inside {Name} folder x = (n : Name) × (below : Place Name) × (x ≡ (n ∷ below) ++ folder)
+
+-- One of a list is so. All of a list are so.
+abbrev pub Some : {A : Type 0} → (A → Type 0) → List A → Type 0
+Some P [] = ⊥
+Some P (a ∷ l) = P a ⊎ Some P l
+
+abbrev pub Every : {A : Type 0} → (A → Type 0) → List A → Type 0
+Every P [] = Unit {0}
+Every P (a ∷ l) = P a × Every P l
+
+mod _ {Name : Type 0} (same : Discrete Name) (fold : Name → Name) where
+  unfoldable pub under? : (folder x : Place Name) → Dec (Under folder x)
+  under? folder [] = first (List-discrete same [] folder)
+    where
+      first : Dec ([] ≡ folder) → Dec (Under folder [])
+      first (yes e) = yes ([], e)
+      first (no ne) = no (λ u. ne (short u.0 u.1))
+        where
+          short : (t : Place Name) → [] ≡ t ++ folder → [] ≡ folder
+          short [] e = e
+          short (n ∷ t) e = absurd (nil≢cons e)
+  under? folder (n ∷ x) = second (List-discrete same (n ∷ x) folder) (under? folder x)
+    where
+      second : Dec (n ∷ x ≡ folder) → Dec (Under folder x) → Dec (Under folder (n ∷ x))
+      second (yes e) d = yes ([], e)
+      second (no ne) (yes u) = yes (n ∷ u.0, ap (λ (l : Place Name). n ∷ l) u.1)
+      second (no ne) (no nu) = no (λ u. split u.0 u.1)
+        where
+          split : (t : Place Name) → n ∷ x ≡ t ++ folder → ⊥
+          split [] e = ne e
+          split (m ∷ t) e = nu (t, tail-eq_of_cons-eq e)
+
+  unfoldable pub inside? : (folder x : Place Name) → Dec (Inside folder x)
+  inside? folder [] = no (λ u. nil≢cons u.2)
+  inside? folder (n ∷ x) = step (under? folder x)
+    where
+      step : Dec (Under folder x) → Dec (Inside folder (n ∷ x))
+      step (yes u) = yes (n, u.0, ap (λ (l : Place Name). n ∷ l) u.1)
+      step (no nu) = no (λ u. nu (u.1, tail-eq_of_cons-eq u.2))
+
+  -- A guarded place and a target are apart if neither holds the other. Names are compared after `fold`,
+  -- which makes `.GIT` and `.git` one name, as they are on most Macs.
+  abbrev pub Apart : Place Name → Place Name → Type 0
+  Apart guarded x = ¬ (Under (map fold guarded) (map fold x)) × ¬ (Under (map fold x) (map fold guarded))
+
+  unfoldable pub apart? : (guarded x : Place Name) → Dec (Apart guarded x)
+  apart? guarded x = join (under? (map fold guarded) (map fold x)) (under? (map fold x) (map fold guarded))
+    where
+      join : Dec (Under (map fold guarded) (map fold x)) → Dec (Under (map fold x) (map fold guarded))
+          → Dec (Apart guarded x)
+      join (yes u) d = no (λ a. a.0 u)
+      join (no nu) (yes v) = no (λ a. a.1 v)
+      join (no nu) (no nv) = yes (nu, nv)
+
+  unfoldable pub in-a-folder : List (Place Name) → Place Name → Bool
+  in-a-folder [] x = false
+  in-a-folder (folder ∷ l) x = ite (inside? folder x) true (in-a-folder l x)
+
+  unfoldable pub clear-of : List (Place Name) → Place Name → Bool
+  clear-of [] x = true
+  clear-of (guarded ∷ l) x = ite (apart? guarded x) (clear-of l x) false
+
+  unfoldable pub judge : List (Place Name) → List (Place Name) → Option (Place Name) → Bool
+  judge folders guarded none = false
+  judge folders guarded (some x) = cond (in-a-folder folders x) (clear-of guarded x) false
+
+  -- `folders` may be changed, `guarded` may not. The answer is yes only if the path resolves,
+  -- to a place inside one of the folders and apart from all that is guarded.
+  unfoldable pub allowed : ℕ → Disk Name → List (Place Name) → List (Place Name)
+      → Last → Place Name → List (Piece Name) → Bool
+  allowed links disk folders guarded l from-place path =
+    judge folders guarded (resolve links disk l from-place path)

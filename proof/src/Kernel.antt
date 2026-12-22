@@ -1,0 +1,63 @@
+-- What the operating system does with a path. This file is the specification: it says nothing about homebound.
+-- Read it to see what the theorems in Proof.antt are about.
+
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+-- One piece of a path. `a/./b/..` is name a, dot, name b, up. An empty piece, as in `a//b`, is a dot,
+-- and so is what follows a trailing slash, because the system follows a link that has a slash after it.
+pub data Piece (Name : Type 0) : Type 0 where
+  dot : Piece Name
+  up : Piece Name
+  name : Name → Piece Name
+
+-- A place on disk, as the names on the way to it, INNERMOST FIRST: /home/ann/app is app, ann, home.
+-- The root folder is [].
+abbrev pub Place : Type 0 → Type 0
+Place Name = List Name
+
+-- What stands at a place. `plain` is a file, a folder, or nothing at all.
+-- `link absolute target` is a symbolic link; `absolute` says that its text begins with a slash.
+pub data Entry (Name : Type 0) : Type 0 where
+  plain : Entry Name
+  link : Bool → List (Piece Name) → Entry Name
+
+abbrev pub Disk : Type 0 → Type 0
+Disk Name = Place Name → Entry Name
+
+-- What happens if the last piece of a path is a link. Opening a file for writing follows it.
+-- `rm`, `mv` and `unlink` stay at the link itself.
+pub data Last : Type 0 where
+  follow : Last
+  stay : Last
+
+-- When a link is followed: if the last one is to be followed, or if more of the path comes after it.
+pub data Followed {Name : Type 0} : Last → List (Piece Name) → Type 0 where
+  asked : {rest : List (Piece Name)} → Followed follow rest
+  onward : {l : Last} {x : Piece Name} {rest : List (Piece Name)} → Followed l (x ∷ rest)
+
+-- `Walk disk last from path to`: a walk along `path`, begun at the place `from`, ends at the place `to`.
+-- The disk does not change during the walk. The system may refuse a walk (no such folder, no permission);
+-- the rules allow such walks too, so what is proved of every walk holds of those that the system makes.
+pub data Walk {Name : Type 0} (disk : Disk Name) :
+    Last → Place Name → List (Piece Name) → Place Name → Type 0 where
+  arrive : {l : Last} {p : Place Name} → Walk disk l p [] p
+  same : {l : Last} {p q : Place Name} {rest : List (Piece Name)} →
+      Walk disk l p rest q → Walk disk l p (dot ∷ rest) q
+  -- The parent of the root folder is the root folder.
+  top : {l : Last} {q : Place Name} {rest : List (Piece Name)} →
+      Walk disk l [] rest q → Walk disk l [] (up ∷ rest) q
+  parent : {l : Last} {n : Name} {p q : Place Name} {rest : List (Piece Name)} →
+      Walk disk l p rest q → Walk disk l (n ∷ p) (up ∷ rest) q
+  enter : {l : Last} {n : Name} {p q : Place Name} {rest : List (Piece Name)} →
+      disk (n ∷ p) ≡ plain → Walk disk l (n ∷ p) rest q → Walk disk l p (name n ∷ rest) q
+  -- The last piece, for a command that does not follow a link there.
+  halt : {n : Name} {p : Place Name} → Walk disk stay p (name n ∷ []) (n ∷ p)
+  -- A link: go on with its target and then the rest, from the root or from the folder that holds the link.
+  jump-root : {l : Last} {n : Name} {p q : Place Name} {target rest : List (Piece Name)} →
+      Followed l rest → disk (n ∷ p) ≡ link true target →
+      Walk disk l [] (target ++ rest) q → Walk disk l p (name n ∷ rest) q
+  jump-here : {l : Last} {n : Name} {p q : Place Name} {target rest : List (Piece Name)} →
+      Followed l rest → disk (n ∷ p) ≡ link false target →
+      Walk disk l p (target ++ rest) q → Walk disk l p (name n ∷ rest) q

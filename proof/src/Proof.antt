@@ -1,0 +1,268 @@
+from homebound.Guard use
+    Apart, Every, Inside, Some, Under, above, allowed, apart?, clear-of, in-a-folder, inside?, judge, left-alone, pass,
+    resolve, start
+from homebound.Kernel use
+    Disk, Followed, Last, Piece, Place, Walk, arrive, asked, enter, follow, halt, jump-here,
+    jump-root, link, name, onward, parent, plain, same, stay, top
+from Prim use tt
+from Prim.Native.Nat use suc, zero, ℕ, ◌≤◌
+from std.Bool use Bool, cond, false, false≢true, true
+from std.HLevel use Discrete
+from std.List use List, append_assoc, map, map-append, tail-eq_of_cons-eq, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ite, ⊎_elim, ◌⊎◌
+from std.Option use Option, none, none-ne-some, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ {Name : Type 0} where
+  -- ── The resolver and the walk agree ──
+
+  abbrev Next : Type 0
+  Next = Place Name → List (Piece Name) → Option (Place Name)
+
+  after : ℕ → Disk Name → Last → Place Name → List (Piece Name) → Option (Place Name)
+  after zero disk l p rest = none
+  after (suc k) disk l p rest = resolve k disk l p rest
+
+  resolve-pass : (k : ℕ) (disk : Disk Name) (l : Last) (p : Place Name) (path : List (Piece Name)) →
+      resolve k disk l p path ≡ pass disk l (after k disk l) p path
+  unfolding resolve after
+  resolve-pass zero disk l p path = refl
+  resolve-pass (suc k) disk l p path = refl
+
+  not-left : {l : Last} {rest : List (Piece Name)} → Followed l rest → left-alone l rest ≡ false
+  unfolding left-alone
+  not-left asked = refl
+  not-left {l = follow} onward = refl
+  not-left {l = stay} onward = refl
+
+  ended : {disk : Disk Name} {l : Last} {p q : Place Name} → Walk disk l p [] q → q ≡ p
+  ended arrive = refl
+
+  -- One step of the resolver at a name, in each of the four cases.
+  at-halt : (disk : Disk Name) (K : Next) (n : Name) (p : Place Name) →
+      pass disk stay K p (name n ∷ []) ≡ some (n ∷ p)
+  unfolding pass left-alone
+  at-halt disk K n p = refl
+
+  at-plain : (disk : Disk Name) (l : Last) (K : Next) (n : Name) (p : Place Name) (rest : List (Piece Name)) →
+      left-alone l rest ≡ false → disk (n ∷ p) ≡ plain →
+      pass disk l K p (name n ∷ rest) ≡ pass disk l K (n ∷ p) rest
+  unfolding pass
+  at-plain disk l K n p rest e h = rw (e, h) refl
+
+  at-link : (disk : Disk Name) (l : Last) (K : Next) (n : Name) (p : Place Name) (rest : List (Piece Name))
+      (absolute : Bool) (target : List (Piece Name)) →
+      left-alone l rest ≡ false → disk (n ∷ p) ≡ link absolute target →
+      pass disk l K p (name n ∷ rest) ≡ K (start absolute p) (target ++ rest)
+  unfolding pass
+  at-link disk l K n p rest absolute target e h = rw (e, h) refl
+
+  some-is : {a b : Place Name} → some a ≡ some b → a ≡ b
+  some-is {a} {b} e = some-injective a b e
+
+  -- If the resolver answers, every walk along that path ends there.
+  pass-agrees : {disk : Disk Name} (k : ℕ) {l : Last} {p q x : Place Name} {path : List (Piece Name)} →
+      Walk disk l p path q → pass disk l (after k disk l) p path ≡ some x → x ≡ q
+  unfolding pass above start after
+  pass-agrees {disk} k arrive e = sym (some-is e)
+  pass-agrees {disk} k (same w) e = pass-agrees k w e
+  pass-agrees {disk} k (top w) e = pass-agrees k w e
+  pass-agrees {disk} k (parent w) e = pass-agrees k w e
+  pass-agrees {disk} k {l = follow} (enter {n} {p} {rest} h w) e =
+    pass-agrees k w (sym (at-plain disk follow (after k disk follow) n p rest (unfold left-alone in refl) h) ∙ e)
+  pass-agrees {disk} k {l = stay} (enter {n} {p} {rest = []} h w) e =
+    sym (some-is (sym (at-halt disk (after k disk stay) n p) ∙ e)) ∙ sym (ended w)
+  pass-agrees {disk} k {l = stay} (enter {n} {p} {rest = r ∷ rest} h w) e =
+    pass-agrees k w (sym (at-plain disk stay (after k disk stay) n p (r ∷ rest) (unfold left-alone in refl) h) ∙ e)
+  pass-agrees {disk} k (halt {n} {p}) e = sym (some-is (sym (at-halt disk (after k disk stay) n p) ∙ e))
+  pass-agrees {disk} zero (jump-root {l} {n} {p} {target} {rest} f h w) e =
+    absurd (none-ne-some _ (sym (at-link disk l (after zero disk l) n p rest true target (not-left f) h) ∙ e))
+  pass-agrees {disk} (suc k) (jump-root {l} {n} {p} {target} {rest} f h w) e =
+    pass-agrees k w
+      (sym (resolve-pass k disk l [] (target ++ rest)) ∙ sym (at-link disk l (after (suc k) disk l) n p rest true target (not-left f) h) ∙ e)
+  pass-agrees {disk} zero (jump-here {l} {n} {p} {target} {rest} f h w) e =
+    absurd (none-ne-some _ (sym (at-link disk l (after zero disk l) n p rest false target (not-left f) h) ∙ e))
+  pass-agrees {disk} (suc k) (jump-here {l} {n} {p} {target} {rest} f h w) e =
+    pass-agrees k w
+      (sym (resolve-pass k disk l p (target ++ rest)) ∙ sym (at-link disk l (after (suc k) disk l) n p rest false target (not-left f) h) ∙ e)
+
+  -- How many links a walk follows.
+  pub links-in : {disk : Disk Name} {l : Last} {p q : Place Name} {path : List (Piece Name)} →
+      Walk disk l p path q → ℕ
+  links-in arrive = 0
+  links-in (same w) = links-in w
+  links-in (top w) = links-in w
+  links-in (parent w) = links-in w
+  links-in (enter h w) = links-in w
+  links-in halt = 0
+  links-in (jump-root f h w) = suc (links-in w)
+  links-in (jump-here f h w) = suc (links-in w)
+
+  -- The resolver answers for every walk with few enough links.
+  pass-finds : {disk : Disk Name} (k : ℕ) {l : Last} {p q : Place Name} {path : List (Piece Name)}
+      (w : Walk disk l p path q) → links-in w ≤ k → pass disk l (after k disk l) p path ≡ some q
+  unfolding pass above start after links-in
+  pass-finds {disk} k arrive le = refl
+  pass-finds {disk} k (same w) le = pass-finds k w le
+  pass-finds {disk} k (top w) le = pass-finds k w le
+  pass-finds {disk} k (parent w) le = pass-finds k w le
+  pass-finds {disk} k {l = follow} (enter {n} {p} {rest} h w) le =
+    at-plain disk follow (after k disk follow) n p rest (unfold left-alone in refl) h ∙ pass-finds k w le
+  pass-finds {disk} k {l = stay} (enter {n} {p} {rest = []} h w) le =
+    at-halt disk (after k disk stay) n p ∙ ap some (sym (ended w))
+  pass-finds {disk} k {l = stay} (enter {n} {p} {rest = r ∷ rest} h w) le =
+    at-plain disk stay (after k disk stay) n p (r ∷ rest) (unfold left-alone in refl) h ∙ pass-finds k w le
+  pass-finds {disk} k (halt {n} {p}) le = at-halt disk (after k disk stay) n p
+  pass-finds {disk} zero (jump-root f h w) le = absurd omega
+  pass-finds {disk} (suc k) (jump-root {l} {n} {p} {target} {rest} f h w) le =
+    at-link disk l (after (suc k) disk l) n p rest true target (not-left f) h ∙ resolve-pass k disk l [] (target ++ rest)
+      ∙ pass-finds k w omega
+  pass-finds {disk} zero (jump-here f h w) le = absurd omega
+  pass-finds {disk} (suc k) (jump-here {l} {n} {p} {target} {rest} f h w) le =
+    at-link disk l (after (suc k) disk l) n p rest false target (not-left f) h ∙ resolve-pass k disk l p (target ++ rest)
+      ∙ pass-finds k w omega
+
+-- ── Places inside folders ──
+
+mod _ {Name : Type 0} where
+  under-trans : {a b c : Place Name} → Under a b → Under b c → Under a c
+  under-trans {a} u v = (v.0 ++ u.0, v.1 ∙ ap (λ (l : Place Name). v.0 ++ l) u.1 ∙ sym (append_assoc v.0 u.0 a))
+
+  inside-below : {a b c : Place Name} → Inside a b → Under b c → Inside a c
+  inside-below {a} {b} {c} (n, t, e) (s, d) = go s d
+    where
+      go : (s : Place Name) → c ≡ s ++ b → Inside a c
+      go [] d = (n, t, d ∙ e)
+      go (m ∷ s) d =
+        (m, s ++ (n ∷ t), d ∙ ap (λ (l : Place Name). m ∷ s ++ l) e ∙ ap (λ (l : Place Name). m ∷ l) (sym (append_assoc s (n ∷ t) a)))
+
+  -- Two folders that hold the same place: one holds the other.
+  nested : (x : Place Name) {a b : Place Name} → Under a x → Under b x → Under a b ⊎ Under b a
+  nested x {a} {b} (s, d) (t, e) = go s t (sym d ∙ e)
+    where
+      go : (s t : Place Name) → s ++ a ≡ t ++ b → Under a b ⊎ Under b a
+      go [] t h = inr (t, h)
+      go (m ∷ s) [] h = inl (m ∷ s, sym h)
+      go (m ∷ s) (n ∷ t) h = go s t (tail-eq_of_cons-eq h)
+
+  under-map : (fold : Name → Name) {a b : Place Name} → Under a b → Under (map fold a) (map fold b)
+  under-map fold {a} (t, e) = (map fold t, ap (map fold) e ∙ map-append fold t a)
+
+-- ── The theorems ──
+
+mod _ {Name : Type 0} (same-name : Discrete Name) (fold : Name → Name) where
+  in-a-folder-true : (folders : List (Place Name)) (x : Place Name) →
+      in-a-folder same-name fold folders x ≡ true → Some (λ f. Inside f x) folders
+  unfolding in-a-folder
+  in-a-folder-true [] x e = absurd (false≢true e)
+  in-a-folder-true (f ∷ l) x e = go (inside? same-name fold f x) (in-a-folder-true l x) e
+    where
+      go : (d : Dec (Inside f x)) → 
+          (in-a-folder same-name fold l x ≡ true → Some (λ g. Inside g x) l) →
+          ite d true (in-a-folder same-name fold l x) ≡ true →
+          Inside f x ⊎ Some (λ g. Inside g x) l
+      go (yes i) more e = inl i
+      go (no ni) more e = inr (more e)
+
+  in-a-folder-finds : (folders : List (Place Name)) (x : Place Name) →
+      Some (λ f. Inside f x) folders → in-a-folder same-name fold folders x ≡ true
+  unfolding in-a-folder
+  in-a-folder-finds [] x s = absurd s
+  in-a-folder-finds (f ∷ l) x s = go (inside? same-name fold f x) (in-a-folder-finds l x) s
+    where
+      go : (d : Dec (Inside f x)) →
+          (Some (λ g. Inside g x) l → in-a-folder same-name fold l x ≡ true) →
+          Inside f x ⊎ Some (λ g. Inside g x) l →
+          ite d true (in-a-folder same-name fold l x) ≡ true
+      go (yes i) more s = refl
+      go (no ni) more (inl i) = absurd (ni i)
+      go (no ni) more (inr s) = more s
+
+  clear-of-true : (guarded : List (Place Name)) (x : Place Name) →
+      clear-of same-name fold guarded x ≡ true → Every (λ g. Apart same-name fold g x) guarded
+  unfolding clear-of
+  clear-of-true [] x e = tt
+  clear-of-true (g ∷ l) x e = go (apart? same-name fold g x) (clear-of-true l x) e
+    where
+      go : (d : Dec (Apart same-name fold g x)) →
+          (clear-of same-name fold l x ≡ true → Every (λ h. Apart same-name fold h x) l) →
+          ite d (clear-of same-name fold l x) false ≡ true →
+          Apart same-name fold g x × Every (λ h. Apart same-name fold h x) l
+      go (yes a) more e = (a, more e)
+      go (no na) more e = absurd (false≢true e)
+
+  clear-of-finds : (guarded : List (Place Name)) (x : Place Name) →
+      Every (λ g. Apart same-name fold g x) guarded → clear-of same-name fold guarded x ≡ true
+  unfolding clear-of
+  clear-of-finds [] x a = refl
+  clear-of-finds (g ∷ l) x a = go (apart? same-name fold g x) (clear-of-finds l x) a
+    where
+      go : (d : Dec (Apart same-name fold g x)) →
+          (Every (λ h. Apart same-name fold h x) l → clear-of same-name fold l x ≡ true) →
+          Apart same-name fold g x × Every (λ h. Apart same-name fold h x) l →
+          ite d (clear-of same-name fold l x) false ≡ true
+      go (yes b) more a = more a.1
+      go (no na) more a = absurd (na a.0)
+
+  -- What is apart from x is not above anything at or below x.
+  apart-below : (g x y : Place Name) → Apart same-name fold g x → Under x y →
+      ¬ (Under (map fold g) (map fold y))
+  apart-below g x y a u v =
+    ⊎_elim a.0 a.1 (nested (map fold y) v (under-map fold u))
+
+  apart-all : (guarded : List (Place Name)) (x y : Place Name) →
+      Every (λ g. Apart same-name fold g x) guarded → Under x y →
+      Every (λ g. ¬ (Under (map fold g) (map fold y))) guarded
+  apart-all [] x y a u = tt
+  apart-all (g ∷ l) x y a u = (apart-below g x y a.0 u, apart-all l x y a.1 u)
+
+  inside-all : (folders : List (Place Name)) (x y : Place Name) →
+      Some (λ f. Inside f x) folders → Under x y → Some (λ f. Inside f y) folders
+  inside-all [] x y s u = s
+  inside-all (f ∷ l) x y (inl i) u = inl (inside-below i u)
+  inside-all (f ∷ l) x y (inr s) u = inr (inside-all l x y s u)
+
+  both-true : (a b : Bool) → cond a b false ≡ true → (a ≡ true) × (b ≡ true)
+  both-true true b e = (refl, e)
+  both-true false b e = absurd (false≢true e)
+
+  judge-true : (folders guarded : List (Place Name)) (r : Option (Place Name)) →
+      judge same-name fold folders guarded r ≡ true →
+      (z : Place Name) × (r ≡ some z) × Some (λ f. Inside f z) folders
+        × Every (λ g. Apart same-name fold g z) guarded
+  unfolding judge
+  judge-true folders guarded none e = absurd (false≢true e)
+  judge-true folders guarded (some z) e =
+    let b = both-true (in-a-folder same-name fold folders z) (clear-of same-name fold guarded z) e in
+    (z, refl, in-a-folder-true folders z b.0, clear-of-true guarded z b.1)
+
+  -- THEOREM 1. If homebound says yes to a path, and the system walks that path to a place x, then
+  -- everything at or below x is inside one of the folders, and none of it is guarded.
+  -- "Everything below" is there for `rm -r`.
+  pub yes-means-inside :
+      (links : ℕ) (disk : Disk Name) (folders guarded : List (Place Name))
+      (l : Last) (from-place : Place Name) (path : List (Piece Name)) →
+      allowed same-name fold links disk folders guarded l from-place path ≡ true →
+      (x : Place Name) → Walk disk l from-place path x →
+      (y : Place Name) → Under x y →
+      Some (λ f. Inside f y) folders × Every (λ g. ¬ (Under (map fold g) (map fold y))) guarded
+  unfolding allowed
+  yes-means-inside links disk folders guarded l p path e x w y u =
+    let j = judge-true folders guarded (resolve links disk l p path) e in
+    let z-is-x : j.0 ≡ x = pass-agrees links w (sym (resolve-pass links disk l p path) ∙ j.1) in
+    let v : Under j.0 y = subst (λ (t : Place Name). Under t y) (sym z-is-x) u in
+    (inside-all folders j.0 y j.2 v, apart-all guarded j.0 y j.3 v)
+
+  -- THEOREM 2. homebound does not say no without a reason: if the system walks the path to a place x
+  -- that is inside a folder and apart from all that is guarded, and follows no more links
+  -- than homebound does, the answer is yes. A guard that refuses everything would fail this one.
+  pub no-means-something :
+      (links : ℕ) (disk : Disk Name) (folders guarded : List (Place Name))
+      (l : Last) (from-place : Place Name) (path : List (Piece Name))
+      (x : Place Name) (w : Walk disk l from-place path x) → links-in w ≤ links →
+      Some (λ f. Inside f x) folders → Every (λ g. Apart same-name fold g x) guarded →
+      allowed same-name fold links disk folders guarded l from-place path ≡ true
+  unfolding allowed judge
+  no-means-something links disk folders guarded l p path x w le s a =
+    rw (resolve-pass links disk l p path ∙ pass-finds links w le, in-a-folder-finds folders x s)
+      (clear-of-finds guarded x a)

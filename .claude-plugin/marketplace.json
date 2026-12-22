@@ -1,0 +1,12 @@
+{
+  "name": "homebound",
+  "owner": { "name": "Navjot Singh" },
+  "description": "Keeps Claude inside your project folder.",
+  "plugins": [
+    {
+      "name": "homebound",
+      "source": "./",
+      "description": "Keeps Claude inside your project folder. The rule that decides is machine-checked."
+    }
+  ]
+}
