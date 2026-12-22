@@ -749,7 +749,7 @@ class Shell:
         without = [names[i + 2] for i, name in enumerate(names[:-2])
                    if name in ("!", "-not") and names[i + 1] in ("-path", "-wholename")]
         negated = sum(name in ("!", "-not") for name in names) > len(without)
-        either = bool({"-o", "-or", ",", "-prune"} & set(names))
+        either = bool({"-o", "-or", ","} & set(names))
         # With `-o` or `!` a name test does not hold for every match.
         pattern = patterns[0] if patterns and not negated and not either else None
         narrowed = any(name in ("-name", "-iname", "-path", "-ipath", "-regex", "-iregex") for name in names)
@@ -964,6 +964,8 @@ class Shell:
             except core.Unclear as error:
                 raise unclear(lead.text, error)
             everything = whole and (pattern is None or not pattern.strip("*"))
+            if deep and pattern is not None and matches("_" + pattern, "_" + lead.text.rstrip("/").rsplit("/", 1)[-1]):
+                everything = True  # `find a -name a` finds a itself
             self.policy.ask_some(place, pattern, verb, everything, deep, without)
             if verb in ("delete", "move"):
                 self.removed.add(place)

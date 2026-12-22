@@ -63,8 +63,10 @@ time rm -rf build
 find . -name '*.pyc' -delete
 find . -name __pycache__ -type d -exec rm -rf {} +
 find . -name '*.log' | xargs rm -f
+find . -type d -name node_modules -prune -exec rm -rf '{}' +
 find . -name '*.idx' -not -path './.git/*' -delete
 find build -type f -delete
+find build -name build -exec rm -rf {} +
 find src -mtime +3 -print
 mv src/a.py src/b.py
 mkdir -p src/new && mv src/a.py src/new/
@@ -210,6 +212,11 @@ find . -type f -exec rm {} +
 find . -name '*' -delete
 find . -name '*.idx' -delete
 find . -name HEAD -delete
+find . -name .git -prune -exec rm -rf {} +
+find .git -name .git -prune -exec rm -rf {} +
+find @APP -name app -exec rm -rf {} +
+find @APP -name 'a*' -delete
+find . -name .git -prune -o -exec rm -rf {} +
 find . -not -name '*.py' -delete
 find . -name '*.txt' -o -name '*.md' -delete
 find -L . -name '*.txt' -delete

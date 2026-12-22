@@ -54,6 +54,7 @@ def simple(rng):
         "dd if=/dev/null of=%s" % p, "install -m 700 %s %s" % (p, q), "unlink %s" % p, "shred -u %s" % p,
         "find %s -name '%s' -delete" % (p, rng.choice(["a", "*.txt", "*", "c*", "HEAD"])),
         "find %s -name '%s' -exec rm -rf {} +" % (p, rng.choice(["a", "*.txt", "b"])),
+        "find %s -name '%s' -prune -exec rm -rf {} +" % (p, rng.choice(["a", "*.txt", "b", ".git"])),
         "find %s -name '%s' | xargs rm -rf" % (p, rng.choice(["a", "*.txt", "b"])),
         "find %s -type f -not -path './.git/*' -delete" % p, "true", "false", "exit",
         "x=%s" % p, "x=%s; rm -rf \"$x\"" % p, "x=%s; rm -rf \"$x/%s\"" % (p, q), "x=$(pwd); rm -rf \"$x/%s\"" % p,

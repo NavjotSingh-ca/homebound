@@ -1,5 +1,7 @@
 # homebound
 
+[![tests](https://github.com/NavjotSingh-ca/homebound/actions/workflows/tests.yml/badge.svg)](https://github.com/NavjotSingh-ca/homebound/actions/workflows/tests.yml) [![proof](https://github.com/NavjotSingh-ca/homebound/actions/workflows/proof.yml/badge.svg)](https://github.com/NavjotSingh-ca/homebound/actions/workflows/proof.yml)
+
 **Your AI agent stays in your project folder, and there is a proof you can check.**
 
 AI coding agents delete the wrong files. The usual fix is a list of scary-looking commands to block. homebound does something else: it works out where each path *really* ends up, through `..`, links, `cd`, variables, loops and globs, and says no if that is outside your project.
@@ -79,9 +81,9 @@ The proof covers the rule. The rest is tested, not proved:
 |---|---|
 | Is the Python the same rule as the proved one? | Both answer 5,000 random cases, and AnTT has to accept that every answer agrees |
 | Does the system really walk paths like that? | Compared with real Linux and macOS on tens of thousands of random paths through random links |
-| Does homebound read shell commands right? | Random commands are written, homebound is asked, and the ones it allows are really run in a sealed folder. Nothing outside the project may change. For 0.1.0: 205,000 commands, 81,029 of them allowed and run, none got out |
+| Does homebound read shell commands right? | Random commands are written, homebound is asked, and the ones it allows are really run in a sealed folder. Nothing outside the project may change. For 0.1.1: 120,000 commands, 47,423 of them allowed and run, none got out |
 
-That last test found eleven holes while homebound was written, some only after tens of thousands of commands. All are fixed, but expect that a few rare ones are left. Run it yourself with `sudo python3 tests/fuzz_shell.py`.
+That last test found twelve holes so far, some only after tens of thousands of commands. All are fixed, but expect that a few rare ones are left. Run it yourself with `sudo python3 tests/fuzz_shell.py`.
 
 ## What it does not do
 
@@ -103,9 +105,9 @@ Please [open an issue](https://github.com/NavjotSingh-ca/homebound/issues) with 
 
 | File | Lines | What it does |
 |---|---|---|
-| [`homebound/core.py`](homebound/core.py) | 112 | The rule. This is the part that is proved |
+| [`homebound/core.py`](homebound/core.py) | 112 | The rule that is proved, and one small helper that is not |
 | [`homebound/policy.py`](homebound/policy.py) | 129 | Which folders are allowed, and the reasons in words |
-| [`homebound/effects.py`](homebound/effects.py) | 1064 | Works out what a command would change |
+| [`homebound/effects.py`](homebound/effects.py) | 1066 | Works out what a command would change |
 | [`homebound/syntax.py`](homebound/syntax.py) | 598 | Reads shell commands |
 | [`proof/src/`](proof/src) | 465 | The proof |
 
