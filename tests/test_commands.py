@@ -551,7 +551,9 @@ class CommandTest(Project):
                         "find src -name 'out*' | while read f; do echo x > $f; done", "fd -e txt . src -x touch",
                         "for d in src/*; do rm -rf \"$d/keep.txt\"; done", "rm -rf src/**/keep.txt", "chown -RL ann src",
                         "for d in src/*/; do (cd $d && rm -rf keep.txt); done", "cp -P src/out.txt . && echo x > out.txt",
-                        "cp notes.txt \"$UNKNOWN\" src/", "for f in $(ls src/*.txt); do cp notes.txt $f; done"):
+                        "cp notes.txt \"$UNKNOWN\" src/", "find src/out.txt -exec touch {} +",
+                        "find src/out -maxdepth 0 -exec chmod 700 {} +", "find src -name '*.txt' -exec cp notes.txt {} +",
+                        "find src -name '*.py' -exec cp {} ../{} \\;", "GIT_DIR=../other/.git git reset --hard", "for f in $(ls src/*.txt); do cp notes.txt $f; done"):
             with self.subTest(command=command):
                 self.assertIsNotNone(self.ask(command))
         for command in ("find src -type f -exec chmod 700 {} +", "find src -name '*.txt' -exec rm {} +", "rm src/*.txt",

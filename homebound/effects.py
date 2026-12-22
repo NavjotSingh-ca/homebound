@@ -383,15 +383,15 @@ class Shell(Programs, Values):
         self.source = self.feed(node, before)
         # `GIT_DIR=x git ...` sets it for this command alone.
         gits = [pair for pair in node.sets if pair[0] in ("GIT_DIR", "GIT_WORK_TREE")]
+        after, state = state, state.copy() if gits else state
         for name, word in gits:
-            state = state.copy()
             self.assign(state, name, word)
         for way in itertools.product(*ways):
             args = [field for fields in way for field in fields]
-            after = self.launch(args, state) if args else (state, state)
-            good.append(after[0])
-            bad.append(after[1])
-        return join(*good), join(*bad)
+            ends = self.launch(args, state) if args else (state, state)
+            good.append(ends[0])
+            bad.append(ends[1])
+        return (after, after) if gits else (join(*good), join(*bad))
 
     def assign(self, state, name, word):
         found = None
@@ -456,14 +456,16 @@ class Shell(Programs, Values):
     def explained(self, reason, action, args, state):
         """If the command is only refused for a `cd` before it that may fail, says so."""
         sure = frozenset(state.folders or ()) - set(state.slips)
-        if not sure or sure == state.folders or "fails" in str(reason):
+        if not sure or sure == state.folders or getattr(reason, "explained", False):
             return reason
         try:
             action(args, state.copy(folders=sure, slips={}))
         except Refuse:
             return reason
-        return Refuse("%s This is what happens if `cd %s` fails. Join the two with `&&`." % (
+        better = Refuse("%s This is what happens if `cd %s` fails. Join the two with `&&`." % (
             reason, state.slips[min(set(state.slips) & state.folders)]))
+        better.explained = True
+        return better
 
     # ── Commands that change what is known ──
 
@@ -534,7 +536,8 @@ class Shell(Programs, Values):
                 name, value = arg.source.split("=", 1)[0], None
             elif "=" in arg.text:
                 name, text = arg.text.split("=", 1)
-                value = None if arg.has_glob() else frozenset([Field(text)])
+                value = frozenset([arg.part(len(name) + 1)]) if arg.without is not None else (
+                    None if arg.has_glob() else frozenset([Field(text)]))
             else:
                 continue
             new.values[name.rstrip("+")] = None if name.endswith("+") else value
@@ -681,7 +684,6 @@ class Shell(Programs, Values):
             self.change(target, state, core.FOLLOW, "change")
             if has(found, "-R", "--recursive") and has(found, "-L") and self.may_be_link(target, state):
                 raise Refuse("`%s` is or holds a link, and -L follows it. Leave out -L." % target.text)
-
 
     def run_chown(self, args, state):
         """Like chmod, but the owner of a file is no part of the work in it, so this may go for .git too."""
@@ -849,6 +851,10 @@ class Shell(Programs, Values):
             self.change(to, state, core.FOLLOW, "replace")
         else:
             self.change_some(to, "*", state, "write to", whole=False)
+        if has(found, "-a", "-l", "--archive", "--links") and any(
+                not isinstance(source, Mystery) and ":" not in source.text.split("/")[0] and self.may_be_link(source, state)
+                for source in rest[:-1]):
+            self.made.update(self.spots(to, state))
 
     def run_find(self, args, state):
         starts, rest, options_given = [], list(args), ""
@@ -887,7 +893,9 @@ class Shell(Programs, Values):
             if name in ("-execdir", "-okdir") and all(isinstance(start, Field) for start in starts):
                 spots = {show(spot) for start in starts for one in self.now(start, state) for spot in self.spots(one, state)}
                 inner = state.copy(folders=frozenset(spots) if len(spots) <= MOST else None)
-            self.on_each(rest[place + 1 : end], inner, every_match(place))
+            listed = None if any(isinstance(arg, Mystery) for arg in starts + rest[:place]) else self.list_find(
+                starts + rest[:place], state)
+            self.on_each(rest[place + 1 : end], inner, every_match(place), listed)
 
     def found(self, start, tests, action, state, verb, trees, through):
         """Asks about all that `find START TESTS` hands to one of its actions.
@@ -906,10 +914,12 @@ class Shell(Programs, Values):
                 if core.under(folded(top), folded(guarded)) and os.path.lexists(show(guarded)):
                     self.guard(start.text, top, guarded, tests, action, verb, trees)
             root = File(start.text, os.path.basename(start.text.rstrip("/")) or start.text, 0,
-                        "d" if os.path.isdir(show(top)) else None)
+                        "l" if os.path.islink(show(top)) else "d" if os.path.isdir(show(top)) else None)
             tests.look(root)
             if action in root.reached and (trees or verb == "delete" and start.text not in (".", "./")):
                 self.policy.ask(top, verb)
+            if through and action in root.reached and root.kind == "l":
+                self.change(start, state, core.FOLLOW, verb)
             if through:
                 self.linked(start.text, top, tests, action, state, verb)
 
@@ -960,8 +970,8 @@ class Shell(Programs, Values):
                     if file.pruned and name in folders:
                         folders.remove(name)
 
-    def on_each(self, args, state, every_match):
-        """A command that `find -exec` or `xargs` runs on files. {} stands for them."""
+    def on_each(self, args, state, every_match, listed=None):
+        """A command that `find -exec` or `xargs` runs on files. {} stands for them, and `listed` tells what is known of them."""
         args = unwrap(args)
         plain = [arg for arg in args if isinstance(arg, Mystery) or arg.text != "{}"]
         if not plain or isinstance(plain[0], Mystery):
@@ -989,6 +999,10 @@ class Shell(Programs, Values):
         if name == "mv":
             every_match("move", True)
             args = [Field("cp") if arg is plain[0] else arg for arg in args]
+        if listed:
+            for field in listed:
+                self.launch([fill(arg, "{}", field) for arg in args], state)
+            return
         if len(args) == len(plain) and not any(isinstance(arg, Field) and re.search(r"\{\S*\}", arg.text) for arg in args):
             args = args + [Field("{}")]
         # The files are not known here, only what else is named.
@@ -1194,10 +1208,13 @@ class Shell(Programs, Values):
             found, rest = self.below_now(lead, rest.text.strip("/") if rest else "*", state, target.without or ()), None
         else:
             found = self.children(lead, name, state)
-        if len(found) > 5000:
+        if len(found) > 20000:
             raise Refuse("`%s` stands for too many files for homebound to check." % shorten(text))
         found.append(Field(text[:begin] + "homebound-new"))
-        return [last for one in found for last in self.now(one + rest, state)] if rest else found
+        if not rest:
+            return found
+        found = [one for one in found[:-1] if os.path.isdir(one.text)] + found[-1:]  # nothing stands below a file
+        return [last for one in found for last in self.now(one + rest, state)]
 
     def below_now(self, lead, name, state, without, only_links=False):
         """All that stands anywhere below a folder now and matches a pattern."""
@@ -1233,8 +1250,10 @@ class Shell(Programs, Values):
         for one in self.now(lead, state):
             for place in self.spots(one, state, core.STAY if deep else core.FOLLOW):
                 self.policy.ask_some(place, pattern, verb, everything, deep, without)
-                if verb in ("delete", "move"):
+                if verb in ("delete", "move") and (deep or pattern is None):
                     self.removed.add(place)
+                elif verb in ("delete", "move") and os.path.isdir(show(place)):
+                    self.removed.update(place + (name,) for name in os.listdir(show(place)) if matches(pattern, name))
 
 def matches(pattern, name):
     if name.startswith(".") and not pattern.startswith("."):

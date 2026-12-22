@@ -4,6 +4,7 @@ Values that differ from run to run, such as a date, are kept as a glob for one n
 """
 
 import fnmatch
+import itertools
 import os
 import re
 
@@ -108,20 +109,19 @@ class Values:
         if not isinstance(node, Simple) or not node.words or node.sets or any(
                 redirect.op in (">", ">>") and redirect.target.bare() != "/dev/null" for redirect in node.redirects):
             return None
-        name, args = node.words[0].bare(), []
-        for word in node.words[1:]:
-            ways = self.expand(word, state)
-            if len(ways) != 1:
-                return None
-            args += ways[0]
-        if any(isinstance(arg, Mystery) for arg in args):
+        name, ways = node.words[0].bare(), [self.expand(word, state) for word in node.words[1:]]
+        if any(isinstance(arg, Mystery) for choices in ways for way in choices for arg in way):
             return None
+        if name in ("basename", "dirname") and len(ways) < 3 and all(len(choices) < 17 for choices in ways):
+            found = [self.piece_of_path(name, [arg for way in chosen for arg in way]) for chosen in itertools.product(*ways)]
+            return None if None in found else found
+        if any(len(choices) != 1 for choices in ways):
+            return None
+        args = [arg for choices in ways for arg in choices[0]]
         texts = [arg.text for arg in args]
         if name == "pwd":
             found = self.value("PWD", state)
             return None if found is None else list(found)
-        if name in ("basename", "dirname"):
-            return self.piece_of_path(name, args)
         if name == "mktemp":
             return self.scratch(args)
         if name == "date":
@@ -159,7 +159,7 @@ class Values:
             found = whole.part(0, whole.text.rfind("/") or 1)
         else:
             found = Field(".")
-        return None if found is None else [found]
+        return found
 
     def scratch(self, args):
         """What `mktemp` prints, with a name in place of the X's."""
@@ -379,4 +379,4 @@ class Values:
             return Field("\n".join(texts[1:]))  # `printf '%s\n' a b`
         if name == "printf" and texts and "%" in texts[0]:
             return Mystery(" ".join(word.source for word in source.words[1:]))
-        return Field(" ".join(texts).replace("\\n", "\n"))
+        return Field(re.sub(r"\\n|\\0", "\n", " ".join(texts)))

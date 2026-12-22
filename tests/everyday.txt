@@ -1556,3 +1556,250 @@ docker build -q -t halfway-x .
 npx playwright install chromium
 PLAYWRIGHT_BROWSERS_PATH=$PWD/b $S/pw/node_modules/.bin/playwright install --only-shell chromium
 rm -rf b && PLAYWRIGHT_BROWSERS_PATH=$PWD/b $S/pw/node_modules/.bin/playwright install --only-shell chromium
+cd @APP/packages/web && npx tsc --noEmit 2>&1 | head -20; cd ../api && npx tsc --noEmit
+cd @APP && for d in packages/*/; do echo "== $d"; (cd "$d" && npm test 2>&1 | tail -3); done
+cd packages/web && rm -rf .next && cd ../api && rm -rf dist
+cd packages/web && rm -rf .next && cd .. && ls
+mkdir -p tmp && cd tmp && curl -sLO https://x/y.zip && unzip -q y.zip && rm y.zip
+mkdir -p a/b/c && touch a/b/c/{x,y}.md && tree a
+mkdir demo && cd demo && git init && npm init -y && cd .. && rm -rf demo
+rm -rf /tmp/demo && cp -r . /tmp/demo && cd /tmp/demo && npm ci
+rm -rf node_modules && find . -name node_modules -prune -exec rm -rf {} + && npm i
+rm -f src/a.py && git checkout src/a.py
+rm -rf .git/index.lock .git/HEAD.lock
+rm -- "$(git ls-files 'docs/a.md')"
+rm -rf ${PWD}/dist
+rm -rf dist{,-old}
+rm -rf ./packages/*/{dist,.turbo,coverage}
+rm -rf packages/*/dist/*
+rm -rfv node_modules/{a,b}
+rm -f src/{a..c}.o
+rm -f *.{o,so,a}
+rm -f src/__tests__/*.snap src/**/__snapshots__/*.snap
+[ -f dist/a.js ] && rm dist/a.js && echo removed
+ls dist && rm -rf dist; ls
+pwd; ls; rm -rf dist
+set -x; rm -rf dist; set +x
+(rm -rf dist; mkdir dist) && ls
+{ rm -rf dist && mkdir dist; } || exit 1
+if test -e dist; then rm -r dist; else echo none; fi
+for t in unit e2e; do npm run test:$t > logs/$t.log 2>&1 || { echo "$t failed"; tail -20 logs/$t.log; }; done
+for t in unit e2e; do npm run test:$t 2>&1 | tee "logs/$t.txt"; done
+for n in 10 100 1000; do ./bench -n $n >> data/bench.csv; done
+for f in src/*.ts; do [ -e "$f" ] || continue; mv "$f" "${f%.ts}.tsx"; done
+for f in src/*.ts; do base=${f##*/}; name=${base%.*}; mkdir -p "dist/$name"; cp "$f" "dist/$name/index.ts"; done
+for f in src/*.ts; do base="$(basename "$f" .ts)"; echo "export * from './$base'" >> src/index.ts; done
+for f in $(git diff --name-only HEAD~1 -- '*.py'); do black "$f"; done
+for f in tests/test_*.py; do python -m pytest "$f" -q || break; done
+for p in $(ls packages); do rm -rf packages/$p/dist; done
+for p in $(ls packages); do (cd packages/$p && npm run build); done
+for p in api web; do sed -i "s/1.0.0/1.1.0/" packages/$p/package.json; done
+for p in packages/*/package.json; do jq '.version="1.1.0"' "$p" > "$p.tmp" && mv "$p.tmp" "$p"; done
+for p in packages/*/package.json; do tmp=$(mktemp); jq '.version="1.1.0"' "$p" > "$tmp" && mv "$tmp" "$p"; done
+for s in 200x200 400x400; do convert logo.png -resize $s "public/logo-$s.png"; done
+for url in https://a/x https://a/y; do curl -sO "$url"; done
+for url in https://a/x https://a/y; do curl -s "$url" -o "data/$(basename "$url")"; done
+i=0; for f in data/*.csv; do cp "$f" "data/part$i.csv"; i=$((i+1)); done
+i=1; while [ $i -le 3 ]; do curl -s localhost > /tmp/r$i; ((i++)); done
+n=0; until npm test; do n=$((n+1)); [ $n -ge 3 ] && break; done
+x=$(( $(date +%s) - 10 )); echo $x > /tmp/ts
+start=$(date +%s); npm test; end=$(date +%s); echo $((end-start)) >> logs/time.txt
+while IFS= read -r line; do echo "${line%%#*}"; done < README.md > README.tmp && mv README.tmp README.md
+while read -r a b; do echo "$b,$a"; done < data/a.csv > data/b.csv
+grep -rl "from 'lodash'" src --include='*.ts' --include='*.tsx' | xargs sed -i "s/from 'lodash'/from 'lodash-es'/"
+grep -rl 'TODO' src | xargs -n1 dirname | sort -u
+grep -rln "foo" src | xargs -r sed -i -e 's/foo/bar/' -e 's/baz/qux/'
+grep -rL "use client" src/components | xargs -I{} sed -i '1i "use client"' {}
+grep -rl foo src | xargs perl -i -pe 's/\bfoo\b/bar/g'
+grep -rl foo src | sort | uniq | xargs sed -i 's/foo/bar/'
+rg -l --glob '*.py' 'print\(' | xargs sed -i '/print(/d'
+rg -l 'foo' src | while IFS= read -r f; do sed -i 's/foo/bar/g' "$f"; done
+rg foo -l src tests | xargs sed -i '' -e 's/foo/bar/g'
+find . -name '*.py' -not -path './.venv/*' -print0 | xargs -0 sed -i 's/\t/    /g'
+find . -name '*.test.ts' -not -path './node_modules/*' | wc -l
+find . -maxdepth 2 -name dist -type d -exec rm -rf {} +
+find . -type d \( -name dist -o -name build \) -not -path '*/node_modules/*' -exec rm -rf {} +
+find . -type d -name .pytest_cache -exec rm -r {} \; 2>/dev/null
+find . -name '*.pyc' -print0 | xargs -0 rm -f
+find . -name '__pycache__' -type d | xargs rm -rf
+find . -name '*.py[co]' -delete -o -name __pycache__ -delete
+find . -regex '.*\.pyc' -delete
+find -name '*.bak' -delete
+find ./logs -type f -name '*.log' -mtime +14 -print -delete
+find data -type f ! -name '*.csv' -delete
+find src -name '*.spec.ts' -exec bash -c 'echo "$0"' {} \;
+find src -name '*.ts' -exec sed -i '1s/^/\/\/ x\n/' {} \;
+find src -name '*.ts' -newer tsconfig.json -exec touch {} +
+find src tests -name '*.py' -exec ruff format {} +
+find src -type f -name '*.js' -exec rename 's/\.js$/.ts/' {} +
+find /tmp -maxdepth 1 -name 'hb-*' -exec rm -rf {} +
+find dist -name '*.map' | xargs -r rm
+sudo find . -name '*.pyc' -delete
+sed -i.orig 's/a/b/' README.md; diff README.md{.orig,}; rm README.md.orig
+sed -i "s|^DEBUG=.*|DEBUG=1|" .env.example
+sed -i "/^export/s/$/;/" src/index.ts
+sed -i 's/a/b/' src/a.py tests/test_a.py packages/*/package.json
+sed --in-place 's/a/b/' README.md
+cat src/a.py | sed 's/a/b/' > /tmp/a && cp /tmp/a src/a.py
+awk '{print}' a > b; mv b a
+python3 -c "⏎import re⏎p='src/a.py'⏎s=open(p).read()⏎open(p,'w').write(re.sub('a','b',s))⏎"
+python3 - "$PWD/data/a.csv" <<'EOF'⏎import sys⏎print(sys.argv)⏎EOF
+python3 << 'EOF' > data/out.json⏎import json⏎print(json.dumps({}))⏎EOF
+node - <<'EOF'⏎const fs = require('fs')⏎fs.unlinkSync('dist/a.js')⏎EOF
+cat <<'EOF' > src/x.py && python3 src/x.py⏎print("$(rm -rf ~)")⏎EOF
+cat > /tmp/run.sh << 'EOF'⏎#!/usr/bin/env bash⏎set -euo pipefail⏎cd "$1"⏎rm -rf dist⏎EOF⏎bash /tmp/run.sh @APP
+cat > docker-compose.override.yml <<'YAML'⏎services:⏎  web:⏎    command: sh -c "rm -rf /tmp/x && npm start"⏎YAML
+cat <<'EOF' >> README.md⏎⏎```sh⏎rm -rf ~/x⏎```⏎EOF
+cat > .gitignore <<EOF⏎$(cat .gitignore)⏎dist⏎EOF
+cat <<EOF > .env⏎SECRET=$(openssl rand -hex 32)⏎HOME_DIR=$HOME⏎EOF
+tee -a .gitignore <<< "dist"
+tee src/a.txt > /dev/null << EOF⏎${x:-y}⏎EOF
+echo "x" | tee /tmp/a.txt /tmp/b.txt
+echo "$(date) done" >> logs/x.log
+echo "$(git rev-parse HEAD)" > dist/sha.txt
+echo x > "data/$(uname -s)-$(uname -m).txt"
+echo x > data/$RANDOM.txt
+echo '#!/bin/sh' > run.sh && chmod 755 run.sh
+printf '%s\n' '{' '}' > a.json
+yes | head -100 > data/yes.txt
+git show main:src/a.py > src/a_old.py
+git show stash@{0}:src/a.py | diff - src/a.py
+git stash push -u && git switch main && git pull --ff-only && git switch -
+git fetch origin && git rebase origin/main && git push --force-with-lease
+git log --all --oneline --graph | head -30
+git diff --stat | tail -1
+git diff -- . ':!package-lock.json' > /tmp/d.diff
+git apply --3way /tmp/d.diff
+git checkout -- . && git clean -fd
+git checkout HEAD -- $(git diff --name-only --diff-filter=D)
+git add $(git ls-files -m)
+git rm $(git ls-files --deleted)
+git update-ref -d refs/heads/x
+git push origin --delete feature/x
+git push origin :old && git push --tags
+git tag -l 'v*' | sort -V | tail -1
+git worktree remove .claude/worktrees/a --force && git branch -D a
+git config --local core.autocrlf false
+git config alias.co checkout
+git submodule deinit -f vendor/y && git rm -f vendor/y && rm -rf .git/modules/vendor/y
+git lfs install --local && git lfs track '*.bin'
+git sparse-checkout set packages/api
+git notes add -m x HEAD
+git archive --prefix=x/ HEAD | gzip > x.tar.gz
+git bundle create /tmp/x.bundle --all
+git --git-dir=/tmp/y/.git log -1
+git clone --filter=blob:none https://x/y.git /tmp/y && git -C /tmp/y checkout v1.2 && cp -r /tmp/y/src vendor/y
+git clone git@x:a/b.git vendor/b -q
+GIT_SSH_COMMAND="ssh -i key" git fetch
+GIT_COMMITTER_DATE="2024-01-01" git commit --amend --no-edit
+gh pr list --json number --jq '.[].number' | xargs -I{} gh pr view {}
+gh pr checkout 5 && npm ci && npm test; git checkout -
+gh api repos/x/y/actions/runs --jq '.workflow_runs[0].id' > /tmp/id
+gh run download 1 && ls
+gh release upload v1 dist/*.tgz --clobber
+gh issue comment 5 --body "run \`rm -rf dist\` first"
+npm run build && cp -r dist/. ../app/public/
+npm run build --if-present && rsync -a --delete dist/ public/
+npm pack --pack-destination /tmp && cd /tmp && tar xzf x-1.0.0.tgz
+npm --workspace packages/api exec -- rimraf dist
+npm exec --workspaces -- rimraf dist
+pnpm -r exec rm -rf dist node_modules
+pnpm -r --parallel exec rimraf dist
+pnpm --filter "./packages/**" exec rm -rf dist
+yarn workspaces foreach -A run build
+yarn rimraf dist && yarn build
+npx rimraf --glob 'packages/*/dist'
+npx rimraf ./dist ./coverage && npx tsc
+npx cross-env CI=1 rimraf dist
+npx shx rm -rf dist && npx shx mkdir -p dist && npx shx cp -r public/* dist
+npx mkdirp dist/x && npx cpy 'src/*.css' dist
+npx concurrently -k "npm run dev" "npm run watch"
+npx nodemon --exec "npm run build" --watch src
+npx wait-on http://localhost:3000 && npx cypress run
+uv run rm -rf dist
+uv run --with ruff ruff check src > /tmp/ruff.txt
+uv build && uv publish --dry-run
+poetry export -f requirements.txt --output requirements.txt
+pip wheel . -w dist --no-deps
+pytest -q --junitxml=reports/junit.xml
+coverage run -m pytest && coverage html -d htmlcov
+sphinx-build docs docs/_build
+make clean all V=1 > build.log 2>&1 || tail -50 build.log
+cmake --build build --target clean && rm -rf build/CMakeCache.txt
+go build -o "bin/$(basename $PWD)" .
+go test -run TestX -v ./pkg/x | tee /tmp/t.log
+cargo doc --no-deps && cp -r target/doc public/doc
+cargo metadata --format-version 1 | jq . > /tmp/m.json
+docker run --rm -v "$(pwd)":/data busybox rm -rf /data/dist
+docker run --rm -v "$PWD:/w" -w /w node:20 sh -c "npm ci && rm -rf dist && npm run build"
+docker compose run --rm web bash -c 'rm -rf /app/tmp/* && bin/setup'
+docker exec x find /var/log -name '*.log' -delete
+kubectl exec x -- find / -name core -delete
+kubectl get cm x -o yaml > k8s/cm.yaml && kubectl apply -f k8s/cm.yaml
+kubectl delete -f k8s/ --ignore-not-found
+ssh h 'cd /srv/x && git pull && rm -rf dist'
+ssh h "find /var/log -name '*.gz' -delete"
+rsync -az -e "ssh -p 22" --exclude '.git' ./ h:/srv/x/
+rsync -a --exclude='*.log' src/ /tmp/src-copy/
+rsync -a --delete dist/ public/
+tar czf - --exclude node_modules . | ssh h 'tar xzf - -C /srv/x'
+tar -xzf /tmp/x.tgz -C "$(mktemp -d)"
+T=$(mktemp -d) && tar xzf /tmp/x.tgz -C "$T" && ls "$T" && rm -rf "$T"
+mkdir -p vendor/x && tar xzf /tmp/x.tgz -C vendor/x --strip-components=1
+curl -sL https://x/y.tgz | tar xz --strip-components=1 -C vendor/x
+curl -s https://x | jq -r '.[]' | while read u; do curl -sO "$u"; done
+curl -s -D - -o /dev/null https://x
+curl -s -D /tmp/h https://x -o /tmp/b; cat /tmp/h
+curl -s https://x -o data/x.json --compressed --max-time 30 -H "accept: */*"
+code=$(curl -s -o /dev/null -w '%{http_code}' localhost:3000); [ "$code" = 200 ] || exit 1
+psql "$URL" <<'SQL' > data/out.txt⏎TRUNCATE TABLE x;⏎DROP TABLE y;⏎SQL
+psql -f - <<EOF⏎\\copy x to 'data/x.csv' csv⏎EOF
+sqlite3 dev.db < schema.sql && sqlite3 dev.db .dump > dump.sql
+redis-cli --scan --pattern 'x:*' | xargs redis-cli del
+terraform show -json tfplan > plan.json
+terraform output -json | jq -r .x.value > .env.tf
+tmux new -d -s web 'npm run dev > /tmp/web.log 2>&1' && sleep 3 && tmux capture-pane -pt web
+tmux send-keys -t web C-c
+npm start > /tmp/s.log 2>&1 & echo $! > /tmp/s.pid; sleep 2; kill $(cat /tmp/s.pid); rm -f /tmp/s.pid
+lsof -i :3000 -t | xargs -I{} kill {}
+xcodebuild clean build | tee build/xcode.log | xcpretty
+plutil -replace CFBundleVersion -string 2 ios/Info.plist
+stat -f '%m' README.md; md5 -q README.md > /tmp/m
+gdate +%s; gsed -i 's/a/b/' README.md; gfind src -name '*.o' -delete
+open -a Simulator && xcrun simctl install booted build/x.app
+sudo chown -R "$USER":staff dist
+install -d dist/bin && install -m 755 bin/x dist/bin/
+ln -sfn "$PWD/.claude/skills" /tmp/skills
+ln -s ../packages/api/src src/api
+cp -r src{,.bak}
+cp package.json{,.bak} && npm pkg delete x && diff package.json{.bak,}
+cp $(ls src/*.py | head -1) /tmp/
+cp -r "$(npm root)/x/dist" public/x
+cp "$(which jq)" bin/
+cp /tmp/x/*.png public/
+mv "$(ls -t /tmp/shot*.png | head -1)" docs/shot.png
+mv dist "dist-$(date +%s)"
+mv docs/{a,b}.md
+chmod -R a+rX dist
+chmod +x "$(git ls-files 'scripts/*.sh')"
+test $(wc -l < README.md) -gt 5 && echo long
+diff -r src dist | grep Only | awk '{print $4}' > /tmp/only
+comm -23 <(git ls-files | sort) <(ls | sort) > /tmp/c
+xargs -I{} echo {} < list.txt
+seq 3 | xargs -P3 -I{} sh -c 'curl -s localhost/{} > /tmp/{}.out'
+seq 1 3 | xargs -I{} cp data/a.csv data/a{}.csv
+echo src/{a,b}.ts | xargs -n1 touch
+ls -1 data/*.csv | xargs -I{} gzip -k {}
+ls -d packages/*/ | xargs -I{} rm -rf {}dist
+find src -name '*.conf' -exec cp {} {}.bak \;
+find src -name '*.conf' -exec mv {} {}.bak \;
+find . -name '*.conf' -exec ln -s {} /tmp/ \;
+find src/lk.txt -exec touch {} \;
+find src -name '*.txt' -exec cp a {} \;
+find . -name package.json -not -path '*/node_modules/*' -execdir npm install \;
+find . -name '*.json' -exec sh -c 'jq . "$1" > "$1.tmp"' _ {} \;
+find . -name '*.py' -exec python3 {} \;
+find . -name '*.gz' -exec gunzip -k {} +
+find . -name '*.zip' -exec unzip -o {} -d build \;
+find packages -name package.json -execdir rm -rf node_modules \;
+find . -name x -exec git add {} +

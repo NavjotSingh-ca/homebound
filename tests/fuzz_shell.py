@@ -99,6 +99,8 @@ def lists(rng, p, q):
         "find %s %s -print | xargs %s" % (p, tests, batch), "find %s %s -print | sort | head -3 | xargs %s" % (p, tests, batch),
         "find %s %s -exec cp {} %s \\;" % (p, tests, q), "find %s %s -exec mv {} %s \\;" % (p, tests, q),
         "find %s %s -execdir rm -rf %s \\;" % (p, tests, q),
+        "find %s %s -exec cp {} {}.b \\;" % (p, tests), "find %s %s -exec cp z.tar {} \\;" % (p, tests),
+        "find %s %s -exec mv {} {}.b \\;" % (p, tests), "rsync -a %s/ %s; rm -rf %s/a/b" % (p, q, q),
         "for f in $(find %s %s -print); do %s; done" % (p, tests, action),
         "find %s %s -print | while read -r f; do %s; done" % (p, tests, action),
         "for f in %s/*; do %s; done" % (p, action), "for f in %s/*/; do %s; done" % (p, action),
