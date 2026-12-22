@@ -26,7 +26,7 @@ class Field:
     """One argument after expansion. `active` holds the positions of characters that can start a glob."""
 
     def __init__(self, text, active=frozenset()):
-        self.text, self.active = text, frozenset(active)
+        self.text, self.active = text, frozenset(i for i in active if 0 <= i < len(text))
 
     def __eq__(self, other):
         return isinstance(other, Field) and (self.text, self.active) == (other.text, other.active)
@@ -895,7 +895,17 @@ class Shell:
                 raise unclear(target.text, error)
             self.policy.ask(place, verb)
             places.append(place)
+            if last == core.STAY and target.text.endswith("/"):
+                for link in self.halfway(target.text.rstrip("/"), folder, state):
+                    self.policy.ask(link, verb)
         return places
+
+    def halfway(self, text, folder, state):
+        """The links that `rm link/` may stop at on a Mac, which follows one link there, where Linux follows all."""
+        try:
+            return core.links_behind(self.place(text, folder, state, core.STAY))
+        except core.Unclear as error:
+            raise unclear(text, error)
 
     def change_glob(self, target, state, last, verb):
         """A glob names children of a folder. Those there now are checked one by one, if it goes deeper."""

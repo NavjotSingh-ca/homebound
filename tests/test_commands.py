@@ -17,6 +17,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 #   app/shared -> ../other      a link out of the project
 #   app/latest -> build         a link that stays inside
 #   app/build/up -> ../..       a link out of the project, one folder down
+#   home-and-back -> ../build-link -> app/build     out and back in, by two links
 #   app-old/, other/            next to the project
 #   back -> app                 a link into the project, next to it
 ALLOWED = r"""
@@ -123,6 +124,7 @@ rm -rf src/../../other
 rm -rf build/up/other
 rm -rf shared/
 rm -rf shared/keep.txt
+rm -rf home-and-back/
 rm -rf shared/*
 rm -rf .git
 rm -rf .GIT
@@ -271,6 +273,8 @@ class Project(unittest.TestCase):
         os.symlink("build", self.app + "/latest")
         os.symlink("../..", self.app + "/build/up")
         os.symlink("app", self.base + "/back")
+        os.symlink("app/build", self.base + "/build-link")
+        os.symlink("../build-link", self.app + "/home-and-back")
         self.environment = {"HOME": self.home, "CLAUDE_PROJECT_DIR": self.app}
 
     def fill(self, text):

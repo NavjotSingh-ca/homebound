@@ -94,3 +94,19 @@ def allowed(links, disk, folders, guarded, last, place, path):
         return judge(folders, guarded, resolve(links, disk, last, place, path))
     except Unclear:
         return False
+
+
+# ── Not part of the proved rule ──
+
+
+def links_behind(place):
+    """If a link at `place` leads to another link, and so on, the places of those."""
+    found = []
+    while len(found) < MAX_LINKS:
+        target = read_link(place)
+        if target is None:
+            break
+        place = resolve(MAX_LINKS, read_link, STAY, () if target.startswith("/") else place[:-1], pieces(target))
+        if read_link(place) is not None:
+            found.append(place)
+    return found

@@ -6,6 +6,7 @@ The system's answer is the file it opens, known by its inode number.
 
 import os
 import random
+import sys
 import tempfile
 import unittest
 
@@ -65,15 +66,13 @@ class KernelTest(unittest.TestCase):
                                 mine = core.resolve(core.MAX_LINKS, core.read_link, last, place, core.pieces(text))
                             except core.Unclear:
                                 self.fail("no answer for %r from %s, but the system opened it" % (text, start))
-                            try:
-                                found = os.lstat("/" + "/".join(mine))
-                            except OSError as error:
-                                links = {f: os.readlink(f) for d, ds, fs in os.walk(top) for f in
-                                         (os.path.join(d, n) for n in ds + fs) if os.path.islink(f)}
-                                self.fail("%s: %r from %s, last piece: %s\nlinks: %r" % (error, text, start, last, links))
-                            self.assertEqual(
-                                (real.st_dev, real.st_ino), (found.st_dev, found.st_ino), (start, text, last, mine)
-                            )
+                            ends = [mine]
+                            if last == core.STAY and text.endswith("/") and sys.platform == "darwin":
+                                ends += core.links_behind(core.resolve(
+                                    core.MAX_LINKS, core.read_link, last, place, core.pieces(text.rstrip("/"))))
+                            found = [os.lstat("/" + "/".join(end)) for end in ends if os.path.lexists("/" + "/".join(end))]
+                            self.assertIn((real.st_dev, real.st_ino), [(f.st_dev, f.st_ino) for f in found],
+                                          (start, text, last, ends))
                             compared += 1
                             followed += os.path.normpath(os.path.join(start, text)) != "/" + "/".join(mine)
             finally:
