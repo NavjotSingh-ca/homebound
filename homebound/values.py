@@ -1,0 +1,366 @@
+"""What a word of a command stands for: variables, $(...), and the files that `find`, `grep -l` or `git ls-files` list.
+
+Values that differ from run to run, such as a date, are kept as a glob for one name. See parts.Field.
+"""
+
+import fnmatch
+import os
+import re
+
+from .find import File, Tests
+from .parts import NUMBER, Field, Mystery, Refuse, options, pattern
+from .syntax import CannotRead, Pipe, Simple, Sub, Unknown
+
+NUMBERS = {"RANDOM", "SECONDS", "EPOCHSECONDS", "UID", "EUID", "PPID", "BASHPID"}
+FILTERS = {"sort", "uniq", "head", "tail", "cat", "tac", "shuf", "tee", "grep", "egrep", "fgrep"}  # print some of what they read
+HIDDEN = (".git", ".claude", ".homebound.json")  # what `rg` and `fd` leave out, like all names with a dot
+DATE = {"F": "[0-9]*", "T": "[0-9]*", "R": "[0-9]*", "a": "*", "A": "*", "b": "*", "B": "*", "h": "*", "p": "*", "Z": "*",
+        "%": "%"}
+DATE.update({letter: "[0-9]*" for letter in "CdegGHIjklmMNqsSuUVwWyY"})
+
+
+def numbers(first, last, step=1, most=256):
+    """The numbers of `seq` or {1..9} as texts, or None if there are too many."""
+    count = abs(last - first) // (abs(step) or 1) + 1
+    if count > most:
+        return None
+    sign = abs(step) or 1
+    return [first + n * (sign if last >= first else -sign) for n in range(count)]
+
+
+def cut(field, op, piece):
+    """${x%piece} and the like for one value of x. None if homebound cannot tell."""
+    text, literal = field.text, not any(c in "*?[" for c in piece)
+    if not field.has_glob():
+        spots = range(len(text) + 1) if op in ("#", "%%") else range(len(text), -1, -1)
+        for i in spots:
+            if fnmatch.fnmatchcase(text[:i] if op in ("#", "##") else text[i:], piece.replace("[^", "[!")):
+                return field.part(i) if op in ("#", "##") else field.part(0, i)
+        return field
+    globs = sorted(i for i in field.active if text[i] in "*?[")
+    tail = text[text.find("]", globs[-1]) + 1 if text[globs[-1]] == "[" else globs[-1] + 1 :]  # what is known of the end
+    if op == "##" and piece == "*/":
+        name = field.part(text.rfind("/") + 1)
+        return pattern("*", field.without) if name.text == "**" else name
+    if op in ("#", "##"):
+        if not literal or globs[0] < len(piece):
+            return None
+        return field.part(len(piece)) if text.startswith(piece) else field
+    if op == "%" and piece == "/*":
+        return field.part(0, text.rfind("/")) if "/" in text else field
+    if literal:
+        if tail.endswith(piece):
+            return field.part(0, len(text) - len(piece))
+        return field if len(tail) >= len(piece) or not tail and text.endswith("*") else None
+    if piece == ".*" and op == "%" and "." in tail:
+        return field.part(0, text.rfind("."))
+    if piece == ".*" and "." not in text[: globs[0]]:
+        return field.part(0, globs[0]) + pattern("*")
+    return None
+
+
+class Values:
+    def value(self, name, state):
+        if name in state.values:
+            return state.values[name]
+        if name == "PWD":
+            return None if state.folders is None else frozenset(map(Field, state.folders))
+        if name == "OLDPWD":
+            return None if state.back is None else frozenset(map(Field, state.back))
+        if name in NUMBERS:
+            return frozenset([NUMBER])
+        known = self.policy.environment.get(name)
+        return frozenset([Field(known)]) if known else None
+
+    def part_value(self, part, state):
+        """The Fields that $x, ${x%.js}, $(...) or $$ may stand for, or None."""
+        if isinstance(part, Unknown):
+            return frozenset([NUMBER]) if part.source in ("$$", "$!", "$?", "$#") or part.source.startswith("$((") else None
+        if isinstance(part, Sub):
+            found = [Field("/dev/fd/63")] if part.sign == ">" else None if part.sign else self.output(part.script, state, "text" if part.quoted else "words")
+            return None if found is None or not part.quoted and len(found) != 1 else frozenset(found)
+        found = self.value(part.name, state)
+        if part.op is None:
+            return found
+        if part.op in ("?", ":?"):  # the shell stops here if there is no value
+            return None if found is None else frozenset(f for f in found if f.text) or None
+        words = self.expand(part.word, state)
+        if any(len(way) > 1 or any(isinstance(f, Mystery) for f in way) for way in words):
+            return None
+        words = [way[0] if way else Field("") for way in words]
+        if part.op in ("-", ":-", "=", ":="):
+            if found is None:
+                # Not set by this command. If it is not set around homebound either, the shell takes the word.
+                return frozenset(words) if part.name not in state.values and part.name not in self.policy.names else None
+            return frozenset(f for f in found if f.text) | (frozenset() if all(f.text for f in found) else frozenset(words))
+        if found is None or len(words) != 1:
+            return None
+        found = [cut(f, part.op, words[0].text) for f in found]
+        return None if None in found else frozenset(found)
+
+    # ── What commands print ──
+
+    def output(self, script, state, shape="words"):
+        """The words that $(...) prints, or None if homebound does not know. See `listing`."""
+        if len(script.items) != 1:
+            return None
+        node = self.last_of(script.items[0][1])
+        if not isinstance(node, Simple) or not node.words or node.sets or any(
+                redirect.op in (">", ">>") and redirect.target.bare() != "/dev/null" for redirect in node.redirects):
+            return None
+        name, args = node.words[0].bare(), []
+        for word in node.words[1:]:
+            ways = self.expand(word, state)
+            if len(ways) != 1:
+                return None
+            args += ways[0]
+        if any(isinstance(arg, Mystery) for arg in args):
+            return None
+        texts = [arg.text for arg in args]
+        if name == "pwd":
+            found = self.value("PWD", state)
+            return None if found is None else list(found)
+        if name in ("basename", "dirname"):
+            return self.piece_of_path(name, args)
+        if name == "mktemp":
+            return self.scratch(args)
+        if name == "date":
+            form = [text[1:] for text in texts if text.startswith("+")]
+            if len(form) != 1 or any(letter not in DATE for letter in re.findall(r"%[-_0^]?(.)", form[0])):
+                return None
+            return [pattern(re.sub(r"%[-_0^]?(.)", lambda match: DATE[match[1]], form[0]))]
+        if name in ("uname", "whoami", "hostname", "arch") and not {"-a", "-o", "-v"} & set(texts):
+            return [pattern("*")]
+        if name == "nproc":
+            return [NUMBER]
+        if name == "git" and texts[:1] == ["rev-parse"]:
+            if texts[1:] == ["--show-toplevel"] and state.folders and len(state.folders) == 1:
+                folder = next(iter(state.folders))
+                while folder != "/":
+                    if os.path.lexists(folder + "/.git"):
+                        return [Field(os.path.realpath(folder))]
+                    folder = os.path.dirname(folder)
+            elif texts[1:] and all(re.fullmatch(r"--short(=\d+)?|HEAD", text) for text in texts[1:]):
+                return [pattern("[0-9a-f]*")]
+            return None
+        return self.listing(node, state, shape)
+
+    @staticmethod
+    def piece_of_path(name, args):
+        rest = [arg for arg in args if not arg.text.startswith("-")]
+        if len(rest) != len(args) or not 0 < len(rest) < 3 or not rest[0].text.rstrip("/"):
+            return None
+        whole = rest[0].part(0, len(rest[0].text.rstrip("/")))
+        if name == "basename":
+            found = cut(whole, "##", "*/")
+            if len(rest) > 1 and not rest[1].has_glob():
+                found = cut(found, "%", rest[1].text)
+        elif "/" in whole.text:
+            found = whole.part(0, whole.text.rfind("/") or 1)
+        else:
+            found = Field(".")
+        return None if found is None else [found]
+
+    def scratch(self, args):
+        """What `mktemp` prints, with a name in place of the X's."""
+        found, rest = options(args, "-p", "--suffix")
+        name = rest[0].text if rest else "tmp.XXXX"
+        if len(rest) > 1 or any(name not in ("-d", "-q", "-t", "-p", "--directory", "--tmpdir", "--suffix", "-dt", "-qd", "-dq")
+                                for name, _ in found):
+            return None
+        folder = next((value.text for name, value in found if name in ("-p", "--tmpdir") and value), None)
+        if folder or not rest or any(name in ("-t", "--tmpdir") for name, _ in found):
+            name = (folder or self.policy.temporary) + "/" + name
+        return [Field(re.sub(r"X{3,}(?!.*X{3})", "homebound", name))]
+
+    def last_of(self, node):
+        """The command whose output comes out of a pipe, if the others only sort it or leave some of it out."""
+        if not isinstance(node, Pipe):
+            return node
+        last = None
+        for stage in node.stages:
+            if last is None or not self.is_filter(stage):
+                last = stage
+        return last
+
+    @staticmethod
+    def is_filter(node):
+        words = [word.bare() or "a word" for word in node.words] if isinstance(node, Simple) else []
+        if not words or words[0] not in FILTERS or any(r.op not in (">", ">&") or r.target.bare() not in ("/dev/null", "1", "2")
+                                                       for r in node.redirects):
+            return False
+        rest = [word for word in words[1:] if not word.startswith("-")]
+        if words[0].endswith("grep"):
+            return len(rest) == 1 and not any(re.match(r"-[a-zA-Z]*[clLonHbrR]|--[^iv]", word) for word in words[1:])
+        return words[0] == "tee" or all(re.fullmatch(r"[+-]?\d+", word) for word in rest)
+
+    def listing(self, node, state, shape="words"):
+        """The files that a command prints, as Fields for one at a time. None if homebound does not know.
+
+        What `echo` and `cat` print is cut into "words" or "lines", or left as one "text".
+        """
+        if not isinstance(node, Simple) or not node.words:
+            return None
+        ways = [self.expand(word, state) for word in node.words]
+        if any(len(way) != 1 for way in ways):
+            return None
+        args = [field for way in ways for field in way[0]]
+        if any(isinstance(arg, Mystery) for arg in args) or not args:
+            return None
+        name, args = args[0].text.rsplit("/", 1)[-1], args[1:]
+        if name in ("echo", "printf", "cat"):
+            text = self.input(node, state)
+            if not isinstance(text, Field) or shape == "words" and re.search(r"[\"'\\]", text.text):
+                return None
+            if shape == "text":
+                return [Field(text.text.rstrip("\n"))]
+            return [Field(word, (), ()) for word in (text.text.split("\n") if shape == "lines" else text.text.split()) if word]
+        find = getattr(self, "list_" + name.replace("-", "_"), None)
+        try:
+            found = find(args, state) if find else None
+        except Refuse:
+            return None
+        return None if found is None or len(found) > 256 else [field.one_at_a_time() for field in found]
+
+    @staticmethod
+    def below(starts, names, without=()):
+        return [start.part(0, len(start.text.rstrip("/"))) + "/" + pattern("**/" + name, without)
+                for start in starts or [Field(".")] for name in names]
+
+    def list_seq(self, args, state):
+        texts = [arg.text for arg in args if arg.text != "-w"]
+        if not 0 < len(texts) < 4 or not all(re.fullmatch(r"-?[\d.]+", text) or text == NUMBER.text for text in texts):
+            return None
+        if not all(re.fullmatch(r"-?\d+", text) for text in texts):
+            return [NUMBER]
+        found = numbers(int(texts[0]) if len(texts) > 1 else 1, int(texts[-1]), int(texts[1]) if len(texts) == 3 else 1)
+        width = max(map(len, texts)) if len(texts) < len(args) else 0
+        return [NUMBER] if found is None else [Field(str(number).zfill(width)) for number in found]
+
+    def list_find(self, args, state):
+        starts, rest = [], list(args)
+        while rest and not rest[0].text.startswith(("-", "(", "!")):
+            starts.append(rest.pop(0))
+        tests = Tests(arg.text for arg in rest)
+        if (tests.names & {"-exec", "-execdir", "-ok", "-okdir", "-delete", "-ls", "-printf", "-follow"}
+                or rest and rest[0].text in ("-L", "-H", "-P", "-f")):
+            return None
+        found = []
+        for start in starts or [Field(".")]:
+            name = start.text.rstrip("/").rsplit("/", 1)[-1]
+            if start.has_glob() or tests.finds(File(start.text, name, 0, None)):
+                found.append(start)
+            found += self.below([start], tests.patterns(), tests.left_out(start.text.rstrip("/")))
+        return found
+
+    def list_ls(self, args, state):
+        found, rest = options(args)
+        if any(name not in ("-1", "-d", "-t", "-r", "-S", "-v") for name, _ in found if len(name) == 2):
+            return None
+        if ("-d", None) in found:
+            return rest or [Field(".")]
+        if rest and all(arg.has_glob() for arg in rest) and not any(
+                self.is_folder(one, state) for arg in rest for one in self.now(arg, state)):
+            return rest
+        return [pattern("*")] if len(rest) < 2 and not any(arg.has_glob() for arg in rest) else None
+
+    def list_grep(self, args, state):
+        found, rest = options(args, "-e", "-f", "-m", "-A", "-B", "-C", "-d", "-D", "--include", "--exclude", "--exclude-dir",
+                              "--regexp", "--file", "--max-count", "--color")
+        names = {name for name, _ in found}
+        if not names & {"-l", "-L", "--files-with-matches", "--files-without-match"} or names & {
+                "-R", "--dereference-recursive", "-c"}:
+            return None
+        starts = rest if names & {"-e", "-f", "--regexp", "--file"} else rest[1:]
+        if not names & {"-r", "--recursive"}:
+            return starts or None
+        left_out = tuple(value.text.strip("/") for name, value in found if name == "--exclude-dir" and value)
+        return self.below(starts, [value.text for name, value in found if name == "--include" and value] or ["*"], left_out)
+
+    list_egrep = list_fgrep = list_grep
+
+    def list_rg(self, args, state):
+        found, rest = options(args, "-e", "-f", "-g", "-t", "-T", "-m", "-A", "-B", "-C", "-j", "-M", "-d", "-E", "--glob",
+                              "--iglob", "--type", "--type-not", "--regexp", "--file", "--max-count", "--max-depth", "--sort",
+                              "--color")
+        names = {name for name, _ in found}
+        if names & {"-L", "--follow"} or not names & {"-l", "--files", "--files-with-matches", "--files-without-match"}:
+            return None
+        starts = rest if names & {"-e", "-f", "--regexp", "--file", "--files"} else rest[1:]
+        hidden = "--hidden" in names or "-." in names or sum(name in ("-u", "--unrestricted") for name, _ in found) > 1
+        globs = [value.text for name, value in found if name in ("-g", "--glob") and value]
+        names = globs if globs and not any(re.search(r"[!/{]", glob) for glob in globs) else ["*"]
+        return self.below(starts, names, () if hidden else HIDDEN)
+
+    def list_fd(self, args, state):
+        found = self.fd_files(args)
+        return found and self.below(found[0], [name or "*" for name in found[1]], found[3])
+
+    list_fdfind = list_fd
+
+    def list_git(self, args, state):
+        """Paths that git prints. It never lists its own .git."""
+        while len(args) > 1 and args[0].text in ("--no-pager", "-c"):
+            args = args[2 if args[0].text == "-c" else 1 :]
+        what = args[0].text if args else None
+        after = next((args[i + 1 :] for i, arg in enumerate(args) if arg.text == "--"), None)
+        found, rest = options(args[1:], "-x", "-X", "-e", "-f", "--exclude", "--exclude-from")
+        names = {name for name, _ in found}
+        if what == "ls-files" and not names & {"-s", "--stage", "-t", "-v", "--format", "-u", "--unmerged", "--eol"}:
+            paths, whole = rest, not names & {"-m", "-d", "-o", "-i", "--modified", "--deleted", "--others", "--ignored"}
+        elif what in ("diff", "show", "log", "diff-tree") and "--name-only" in names and "--no-index" not in names:
+            paths, whole = after or [], False
+        elif what == "grep" and names & {"-l", "-L", "--files-with-matches", "--name-only"}:
+            paths, whole = after or [], False
+        else:
+            return None
+        listed = []
+        for path in paths:
+            if path.text.startswith(":"):
+                paths = []
+                break
+            glob = re.search(r"[*?\[]", path.text)
+            lead = path.text[: path.text.rfind("/", 0, glob.start()) + 1] if glob else path.text  # `*` matches a `/` here
+            listed += self.below([Field(lead or ".")], [path.text.rsplit("/", 1)[-1] if glob else "*"], (".git",))
+        return listed if paths else [pattern("./**" if whole else "./**/*", (".git",))]
+
+    # ── What a command reads ──
+
+    def feed(self, node, before):
+        """Where the standard input of a command comes from: another command, a redirect, or None."""
+        for redirect in reversed(node.redirects):
+            if redirect.op in ("<<", "<<-", "<<<"):
+                return redirect
+            if redirect.op == "<":
+                part = redirect.target.parts[0] if len(redirect.target.parts) == 1 else None
+                if isinstance(part, Sub) and part.sign == "<" and len(part.script.items) == 1:
+                    return self.last_of(part.script.items[0][1])
+                return Simple([], [], [])  # a file
+        return before or self.around
+
+    def input(self, source, state):
+        """The text that comes from there, if a heredoc, a here-string, `echo` or `cat` shows it."""
+        if source is None:
+            return None
+        if not isinstance(source, Simple):
+            if getattr(source, "plain", None) is not None:
+                return Field(source.plain)
+            if getattr(source, "op", None) not in ("<<", "<<-", "<<<"):
+                return None
+            ways = self.expand(source.target, state)
+            return ways[0][0] if len(ways) == 1 and len(ways[0]) == 1 else Mystery(source.target.source)
+        name = source.words[0].bare() if source.words else None
+        if name == "cat" and len(source.words) == 1 and source.redirects:
+            return self.input(self.feed(source, None), state)
+        if name not in ("echo", "printf"):
+            return None
+        ways = [self.expand(word, state) for word in source.words[1:]]
+        fields = [field for way in ways for field in way[0]] if all(ways) else []
+        if any(len(way) > 1 for way in ways) or any(isinstance(f, Mystery) or f.has_glob() for f in fields):
+            return Mystery(" ".join(word.source for word in source.words[1:]))
+        texts = [field.text for field in fields if field.text not in ("-n", "-e")]
+        if name == "printf" and texts and re.fullmatch(r"(%s|\\n|\\0|\n|\0)+", texts[0]):
+            return Field("\n".join(texts[1:]))  # `printf '%s\n' a b`
+        if name == "printf" and texts and "%" in texts[0]:
+            return Mystery(" ".join(word.source for word in source.words[1:]))
+        return Field(" ".join(texts).replace("\\n", "\n"))

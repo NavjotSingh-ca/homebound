@@ -11,12 +11,16 @@ import os
 import re
 
 from . import core
-from .parts import Field, Mystery, Refuse, options
-from .programs import Programs
+from .find import ACTIONS, File, Tests, files_below
+from .parts import NUMBER, Field, Mystery, Refuse, fill, in_folder, options, pattern
+from .programs import Programs, has
 from .syntax import CannotRead, Pipe, Simple, Sub, Text, Unknown, Var, read
+from .values import Values, numbers
+from .wrappers import plain_name, unwrap
 
 MOST = 256  # ways a command can go before homebound stops counting
 DELETES = re.compile(r"(?:^|[^\w.-])(?:rm|rmdir|unlink|shred|truncate|mv|dd)\s|\s-delete\b")
+DESTROYS = ("delete", "move", "destroy", "empty")  # doing this to all of a folder is too much, even inside the project
 SAFE_DEVICES = re.compile(r"/dev/(null|zero|stdout|stderr|tty|fd/\d+)$")
 
 
@@ -27,15 +31,19 @@ class State:
         self.folders = folders  # the folders that may be the current one, as the shell would write them
         self.values = values  # variable -> the Fields it may hold, or None if unknown
         self.functions = functions
+        self.back = None  # the folders that `cd -` may go to
+        self.stack = ()  # the folders that `popd` goes back to, or None if unknown
+        self.slips = {}  # folder -> the `cd` that has to fail for a command to run there
 
     def copy(self, **changes):
         new = State(self.folders, dict(self.values), dict(self.functions))
+        new.back, new.stack, new.slips = self.back, self.stack, self.slips
         for name, value in changes.items():
             setattr(new, name, value)
         return new
 
     def key(self):
-        return (self.folders, tuple(sorted(self.values.items(), key=lambda item: item[0])),
+        return (self.folders, self.back, self.stack, tuple(sorted(self.values.items(), key=lambda item: item[0])),
                 tuple(sorted(self.functions)))
 
 
@@ -46,7 +54,13 @@ def join(*states):
         return None
     first = states[0].copy()
     for other in states[1:]:
+        # A folder that is also reached without a slip is no slip.
+        first.slips = {folder: how for folder, how in {**first.slips, **other.slips}.items()
+                       if (folder in first.slips or folder not in (first.folders or ()))
+                       and (folder in other.slips or folder not in (other.folders or ()))}
         first.folders = None if None in (first.folders, other.folders) else first.folders | other.folders
+        first.back = None if None in (first.back, other.back) else first.back | other.back
+        first.stack = first.stack if first.stack == other.stack else None
         for name in set(first.values) | set(other.values):
             mine, theirs = first.values.get(name), other.values.get(name)
             both = None if None in (mine, theirs) else mine | theirs
@@ -65,7 +79,7 @@ def show(place):
 
 
 def braces(field):
-    """{a,b} becomes two fields. Ranges and nesting are left to Refuse."""
+    """{a,b} becomes two fields, and so does {1..2}. Nesting is left to Refuse."""
     text = field.text
     opening = next((i for i in sorted(field.active) if text[i] == "{"), None)
     if opening is None:
@@ -75,23 +89,40 @@ def braces(field):
         raise CannotRead("it nests braces")
     commas = [i for i in sorted(field.active) if opening < i < closing and text[i] == ","]
     if not commas:
-        if ".." in text[opening:closing]:
-            raise CannotRead("it uses a brace range")
-        return [Field(text, field.active - {opening, closing})]
+        steps = brace_range(text[opening + 1 : closing])
+        if steps:
+            return [one for step in steps for one in braces(field.part(0, opening) + step + field.part(closing + 1))]
+        return [Field(text, field.active - {opening, closing}, field.without)]
     found, edges = [], [opening] + commas + [closing]
     for start, end in zip(edges, edges[1:]):
         kept = list(range(opening)) + list(range(start + 1, end)) + list(range(closing + 1, len(text)))
-        found += braces(Field("".join(text[i] for i in kept), (n for n, i in enumerate(kept) if i in field.active)))
+        found += braces(Field("".join(text[i] for i in kept), (n for n, i in enumerate(kept) if i in field.active),
+                              field.without))
     return found
 
 
-class Shell(Programs):
+def brace_range(inside):
+    """What {1..5}, {01..10}, {a..e} or {0..10..2} gives, or None if this is none of these."""
+    found = re.fullmatch(r"(-?\d+)\.\.(-?\d+)(?:\.\.(-?\d+))?", inside)
+    if found:
+        steps = numbers(int(found[1]), int(found[2]), int(found[3] or 1))
+        wide = max(map(len, found.group(1, 2))) if re.search(r"(^|\.\.)-?0\d", inside) else 0
+        return [NUMBER] if steps is None else [str(step).zfill(wide) for step in steps]
+    if re.fullmatch(r"[a-z]\.\.[a-z]|[A-Z]\.\.[A-Z]", inside):
+        return [chr(step) for step in numbers(ord(inside[0]), ord(inside[3]))]
+    if ".." in inside:
+        raise CannotRead("it uses a brace range")
+    return None
+
+
+class Shell(Programs, Values):
     def __init__(self, policy, folder):
         self.policy, self.calls = policy, 0
         # The disk is read before the command runs, so what the command does to links itself is kept here.
         self.made = set()  # places where it puts a link, or a folder that may hold one
         self.removed = set()  # places that it deletes or moves away: a link in there may be gone
-        self.fed = None  # text or a Mystery that the command reads from its standard input
+        self.source = None  # where the command reads its standard input from, as values.feed gives it
+        self.around = None  # the same for the brackets or the loop that it stands in
         self.risky = set()  # variables that were given a deleting command at some point
         self.traps, self.exits = [], []  # what `trap` holds, and what was known where this shell may exit
         self.start = State(frozenset([folder]), {}, {})
@@ -115,7 +146,7 @@ class Shell(Programs):
 
     def hidden(self, source):
         """Looks at shell text that is not followed any further."""
-        if DELETES.search(source):
+        if DELETES.search(source) or self.risky & set(re.findall(r"\w+", source)):
             raise Refuse("`%s` seems to delete, move or overwrite files in a way homebound cannot follow. "
                          "Run that part as a plain command." % shorten(source))
 
@@ -153,28 +184,43 @@ class Shell(Programs):
                 good, bad = after
         return good, bad
 
-    def node(self, node, state):
+    def node(self, node, state, before=None):
         if isinstance(node, Simple):
-            return self.simple(node, state)
+            return self.simple(node, state, before)
         if isinstance(node, Pipe):
             before = None
             for stage in node.stages:
-                if isinstance(stage, Simple):
-                    self.apart(lambda: self.simple(stage, state, before), state)
-                else:
-                    self.apart(lambda: self.node(stage, state), state)
-                before = stage
+                self.apart(lambda: self.node(stage, state, before), state)
+                if before is None or not self.is_filter(stage):
+                    before = stage
             return state, state
         for redirect in node.redirects:
             self.redirect(redirect, state)
         for word in node.words or []:
             self.substitutions(word, state)
-        return getattr(self, "do_" + node.kind)(node, state)
+        outer, self.around = self.around, self.feed(node, before)
+        try:
+            return getattr(self, "do_" + node.kind)(node, state)
+        finally:
+            self.around = outer
 
     def do_group(self, node, state):
         if not node.scripts:
             return state, state
         return self.script(node.scripts[0], state)
+
+    def do_sum(self, node, state):
+        new = self.summed(node.name, state)
+        return new, new
+
+    @staticmethod
+    def summed(text, state):
+        """After `((i++))` or `((n = 2))`, i and n hold numbers."""
+        new = state.copy()
+        for name in re.findall(r"([A-Za-z_]\w*)\s*(?:\+\+|--|(?:[-+*/%&|^]|<<|>>)?=(?!=))", text) + re.findall(
+                r"(?:\+\+|--)\s*([A-Za-z_]\w*)", text):
+            new.values[name] = frozenset([NUMBER])
+        return new
 
     def do_not(self, node, state):
         good, bad = self.script(node.scripts[0], state)
@@ -233,21 +279,22 @@ class Shell(Programs):
 
     def do_for(self, node, state):
         values = None
-        if node.name and node.words is not None:
+        if node.words is not None:
             values = set()
             for word in node.words:
                 for fields in self.expand(word, state):
                     values = None if values is None or any(isinstance(f, Mystery) for f in fields) else (
-                        values | set(fields))
+                        values | {field.one_at_a_time() for field in fields})
             if values is not None and len(values) > MOST:
                 values = None
         if values is not None and not values:
             return state, state
 
         def once(state):
+            if not node.name.isidentifier():  # for ((i = 0; i < 9; i++))
+                return self.script(node.scripts[0], self.summed(node.name, state))
             new = state.copy()
-            if node.name:
-                new.values[node.name] = values if values is None else frozenset(values)
+            new.values[node.name] = values if values is None else frozenset(values)
             return self.script(node.scripts[0], new)
 
         return self.loop(state, once)
@@ -259,74 +306,46 @@ class Shell(Programs):
         for part in word.parts if word else ():
             if isinstance(part, Sub):
                 self.apart(lambda: self.script(part.script, state), state)
+            elif isinstance(part, Var) and part.word:
+                self.substitutions(part.word, state)
             elif isinstance(part, Unknown) and ("$(" in part.source or "`" in part.source):
                 self.hidden(part.source)
-
-    def value(self, name, state):
-        if name in state.values:
-            return state.values[name]
-        if name == "PWD":
-            return None if state.folders is None else frozenset(map(Field, state.folders))
-        known = self.policy.environment.get(name)
-        return frozenset([Field(known)]) if known else None
-
-    def output(self, part, state):
-        """What $(...) prints, for the few commands where that is plain to see."""
-        items = part.script.items
-        if len(items) != 1 or not isinstance(items[0][1], Simple):
-            return None
-        node = items[0][1]
-        words = [word.bare() for word in node.words]
-        if node.sets or node.redirects or None in words or not words:
-            return None
-        if words == ["pwd"]:
-            return self.value("PWD", state)
-        if words[0] == "mktemp" and all(word in ("-d", "-q") for word in words[1:]):
-            return frozenset([Field(self.policy.temporary + "/tmp.homebound")])
-        if words == ["git", "rev-parse", "--show-toplevel"] and state.folders and len(state.folders) == 1:
-            folder = next(iter(state.folders))
-            while folder != "/":
-                if os.path.lexists(folder + "/.git"):
-                    return frozenset([Field(os.path.realpath(folder))])
-                folder = os.path.dirname(folder)
-        return None
 
     def expand(self, word, state):
         """The ways a word can turn out, each a list of fields."""
         whole = word.parts[0] if len(word.parts) == 1 else None
-        if isinstance(whole, Var) and not whole.quoted and "IFS" not in state.values:
+        if isinstance(whole, Var) and whole.op is None and not whole.quoted and "IFS" not in state.values:
             found = self.value(whole.name, state)
             if found and any(re.search(r"\s", f.text) for f in found) and not any(set("*?[{") & set(f.text) for f in found):
                 return [[Field(text) for text in field.text.split()] for field in found]
-        ways = [("", (), False)]  # the text, its active positions, whether anything was quoted
+        if isinstance(whole, Sub) and not whole.quoted and not whole.sign and "IFS" not in state.values:
+            found = self.output(whole.script, state)
+            if found is not None and not any(re.search(r"\s", f.text) for f in found):
+                return [found]
+        ways = [(Field(""), False)]  # the text so far, and whether anything was quoted
         for part in word.parts:
             if isinstance(part, Text):
-                pieces = [(part.text, () if part.quoted else range(len(part.text)), part.quoted)]
+                pieces, quoted = [Field(part.text, () if part.quoted else range(len(part.text)))], part.quoted
             else:
-                found = None
-                if isinstance(part, Var):
-                    found = self.value(part.name, state)
-                elif isinstance(part, Sub):
-                    found = self.output(part, state)
+                found = self.part_value(part, state)
                 if found is None:
                     return [[Mystery(word.source)]]
-                quoted = part.quoted
+                quoted = getattr(part, "quoted", True)
                 if not quoted and ("IFS" in state.values or any(
                         re.search(r"\s", f.text) or any(c in "*?[" for i, c in enumerate(f.text) if i not in f.active)
                         for f in found)):
                     return [[Mystery(word.source)]]  # the shell would split it, or read it as a glob
-                pieces = [(f.text, f.active, quoted) for f in found]
-            ways = [(text + more, tuple(active) + tuple(len(text) + i for i in new), any_quoted or quoted)
-                    for text, active, any_quoted in ways for more, new, quoted in pieces]
+                pieces = found
+            ways = [(text + more, any_quoted or quoted) for text, any_quoted in ways for more in pieces]
             if len(ways) > MOST:
                 return [[Mystery(word.source)]]
         done = []
-        for text, active, quoted in ways:
-            if not text and not quoted:
+        for text, quoted in ways:
+            if not text.text and not quoted:
                 done.append([])
                 continue
             try:
-                fields = braces(Field(text, active))
+                fields = braces(text)
             except CannotRead:
                 return [[Mystery(word.source)]]
             for n, field in enumerate(fields):
@@ -336,9 +355,7 @@ class Shell(Programs):
                     home = self.value("HOME", state)
                     if field.text[at + 1 : at + 2] not in ("", "/") or not home or len(home) != 1:
                         return [[Mystery(word.source)]]
-                    home = next(iter(home)).text
-                    fields[n] = Field(field.text[:at] + home + field.text[at + 1 :],
-                                      (i if i < at else i + len(home) - 1 for i in field.active if i != at))
+                    fields[n] = field.part(0, at) + next(iter(home)).text + field.part(at + 1)
             done.append(fields)
         return done
 
@@ -363,29 +380,18 @@ class Shell(Programs):
         if count > MOST:
             ways = [way if len(way) == 1 else [[Mystery(word.source)]] for way, word in zip(ways, node.words)]
         good, bad = [], []
-        self.fed = self.input(node, state, before)
+        self.source = self.feed(node, before)
+        # `GIT_DIR=x git ...` sets it for this command alone.
+        gits = [pair for pair in node.sets if pair[0] in ("GIT_DIR", "GIT_WORK_TREE")]
+        for name, word in gits:
+            state = state.copy()
+            self.assign(state, name, word)
         for way in itertools.product(*ways):
             args = [field for fields in way for field in fields]
-            after = self.launch(args, state, before) if args else (state, state)
+            after = self.launch(args, state) if args else (state, state)
             good.append(after[0])
             bad.append(after[1])
         return join(*good), join(*bad)
-
-    def input(self, node, state, before):
-        """What the command reads, if a heredoc, a here-string or an `echo` before the pipe shows it."""
-        for redirect in reversed(node.redirects):
-            if redirect.op in ("<<", "<<-") and redirect.plain is not None:
-                return Field(redirect.plain)
-            if redirect.op in ("<<", "<<-", "<<<"):
-                ways = self.expand(redirect.target, state)
-                return ways[0][0] if len(ways) == 1 and len(ways[0]) == 1 else Mystery(redirect.target.source)
-        if isinstance(before, Simple) and before.words and before.words[0].bare() in ("echo", "printf"):
-            ways = [self.expand(word, state) for word in before.words[1:]]
-            fields = [field for way in ways for field in way[0]]
-            if any(len(way) > 1 for way in ways) or any(isinstance(field, Mystery) for field in fields):
-                return Mystery(" ".join(word.source for word in before.words[1:]))
-            return Field(" ".join(f.text for f in fields if f.text not in ("-n", "-e")).replace("\\n", "\n"))
-        return None
 
     def assign(self, state, name, word):
         found = None
@@ -396,7 +402,12 @@ class Shell(Programs):
             if all(len(way) <= 1 and not any(isinstance(f, Mystery) for f in way) for way in ways):
                 # A glob is not expanded in an assignment, so what it holds is no pattern yet.
                 fields = [way[0] if way else Field("") for way in ways]
-                found = None if any(f.has_glob() for f in fields) else frozenset(Field(f.text) for f in fields)
+                if all(f.without is not None or not f.has_glob() for f in fields):
+                    found = frozenset(f if f.has_glob() else Field(f.text) for f in fields)
+            part = word.parts[0] if len(word.parts) == 1 else None
+            if isinstance(part, Sub):  # `files=$(git ls-files '*.py')`, to be used one at a time
+                listed = self.output(part.script, state, "text")
+                found = frozenset(listed) if listed else None
         state.values[name] = found
 
     def redirect(self, redirect, state):
@@ -409,19 +420,22 @@ class Shell(Programs):
                     continue
                 self.change(field, state, core.FOLLOW, "write to")
 
-    def launch(self, args, state, before=None):
+    def launch(self, args, state):
         """Follows one command, given as fields."""
         self.calls += 1
         if self.calls > 20000:
             raise Refuse("This command can go too many ways for homebound to check. Split it up.")
-        args = unwrap(args)
+        writes = []
+        args = unwrap(args, writes)
+        for target in writes:
+            self.change(target, state, core.FOLLOW, "write to")
         if not args:
             return state, state
         if isinstance(args[0], Mystery):
             if self.risky & set(re.findall(r"\w+", args[0].source)):
                 raise unknown_target(args[0], "do")
-            return self.launch(args[1:], state, before) if len(args) > 1 else (state, state)  # `$SUDO rm x`
-        name, args = args[0].text, args[1:]
+            return self.launch(args[1:], state) if len(args) > 1 else (state, state)  # `$SUDO rm x`
+        name, args = "source" if args[0].text == "." else args[0].text, args[1:]
         if name in state.functions:
             body = state.functions[name]
             inner = state.copy()
@@ -431,53 +445,89 @@ class Shell(Programs):
                 if end is not None:
                     end.functions[name] = body
             return join(good, bad, state), join(good, bad, state)
-        name = name.rsplit("/", 1)[-1]
-        action = getattr(self, "run_" + name.replace("-", "_"), None)
+        action = getattr(self, "run_" + plain_name(name).replace("-", "_"), None)
         if action is None:
             return state, state
-        return action(args, state, before) or (state, state)
+        try:
+            return action(args, state) or (state, state)
+        except Refuse as reason:
+            raise self.explained(reason, action, args, state)
+
+    def explained(self, reason, action, args, state):
+        """If the command is only refused for a `cd` before it that may fail, says so."""
+        sure = frozenset(state.folders or ()) - set(state.slips)
+        if not sure or sure == state.folders or "fails" in str(reason):
+            return reason
+        try:
+            action(args, state.copy(folders=sure, slips={}))
+        except Refuse:
+            return reason
+        return Refuse("%s This is what happens if `cd %s` fails. Join the two with `&&`." % (
+            reason, state.slips[min(set(state.slips) & state.folders)]))
 
     # ── Commands that change what is known ──
 
-    def run_cd(self, args, state, before):
-        args = [a for a in args if isinstance(a, Mystery) or a.text not in ("-L", "--", "-q")]
-        unknown = state.copy(folders=None)
+    def run_cd(self, args, state):
+        args = [a for a in args if isinstance(a, Mystery) or a.text not in ("-L", "-P", "--", "-q")]
+        unknown = state.copy(folders=None, back=state.folders)
+        failed = state.copy()
         if not args:
             args = [f for f in self.value("HOME", state) or [Mystery("$HOME")]]
-        if len(args) != 1 or isinstance(args[0], Mystery) or args[0].text.startswith("-") or args[0].has_glob():
-            return unknown, state
-        text = args[0].text
-        if not text.startswith("/") and (state.folders is None or (
-                not text.startswith(".") and (self.policy.environment.get("CDPATH") or "CDPATH" in state.values))):
-            return unknown, state
-        found = set()
-        for folder in ["/"] if text.startswith("/") else state.folders:
-            found.add(os.path.normpath(os.path.join(folder, text)))  # as the shell reads it
-            try:
-                found.add(show(self.place(text, folder, state, core.FOLLOW)))  # as the disk has it
-            except core.Unclear:
-                return unknown, state
-        return state.copy(folders=frozenset(found)), state
+        elif isinstance(args[0], Field) and state.folders is not None:
+            failed.slips = {folder: state.slips.get(folder, args[0].text) for folder in state.folders}
+        if len(args) == 1 and isinstance(args[0], Field) and args[0].text == "-":
+            return state.copy(folders=state.back, back=state.folders), state
+        if len(args) != 1 or isinstance(args[0], Mystery) or args[0].text.startswith("-"):
+            return unknown, failed
+        try:
+            args = self.now(args[0], state)
+        except Refuse:
+            return unknown, failed
+        found, slips = set(), {}
+        for target in args:
+            text = target.text
+            if not text.startswith("/") and (state.folders is None or (
+                    not text.startswith(".") and (self.policy.environment.get("CDPATH") or "CDPATH" in state.values))):
+                return unknown, failed
+            for folder in ["/"] if text.startswith("/") else state.folders:
+                try:  # as the shell reads it, and as the disk has it
+                    ends = {os.path.normpath(os.path.join(folder, text)), show(self.place(text, folder, state, core.FOLLOW))}
+                except core.Unclear:
+                    return unknown, failed
+                if folder in state.slips:
+                    slips.update({end: state.slips[folder] for end in ends - found})
+                else:
+                    slips = {end: how for end, how in slips.items() if end not in ends}
+                found |= ends
+        if len(found) > MOST:
+            return unknown, failed
+        return state.copy(folders=frozenset(found), back=state.folders, slips=slips), failed
 
-    def run_pushd(self, args, state, before):
-        return self.run_cd(args, state, before) if args else (state.copy(folders=None), state)
+    def run_pushd(self, args, state):
+        if not args:
+            return state.copy(folders=None, stack=None), state
+        good, bad = self.run_cd(args, state)
+        good.stack = None if state.stack is None or state.folders is None else state.stack + (state.folders,)
+        return good, bad
 
-    def run_popd(self, args, state, before):
-        return state.copy(folders=None), state
+    def run_popd(self, args, state):
+        if args or not state.stack:
+            return state.copy(folders=None, stack=None), state
+        return state.copy(folders=state.stack[-1], stack=state.stack[:-1], back=state.folders, slips={}), state
 
-    def run_exit(self, args, state, before):
+    def run_exit(self, args, state):
         self.exits.append(state)
         return None, None
 
     run_return = run_exit
 
-    def run_false(self, args, state, before):
+    def run_false(self, args, state):
         return None, state
 
-    def run_true(self, args, state, before):
+    def run_true(self, args, state):
         return state, None
 
-    def run_export(self, args, state, before):
+    def run_export(self, args, state):
         new = state.copy()
         for arg in args:
             if isinstance(arg, Mystery):
@@ -492,43 +542,74 @@ class Shell(Programs):
 
     run_local = run_declare = run_typeset = run_readonly = run_export
 
-    def run_read(self, args, state, before):
+    def run_read(self, args, state):
+        new, names = state.copy(), [arg.text for arg in options(args, "-d", "-n", "-N", "-p", "-t", "-u", "-a", "-i")[1]
+                                    if isinstance(arg, Field)]
+        for name in names + ["REPLY"]:
+            new.values[name] = None
+        ended = new.copy()  # after the last line the variable is empty
+        listed = self.listing(self.source, state, "lines") if len(names) == 1 else None
+        if listed:
+            new.values[names[0]] = frozenset(listed)
+        return new, ended
+
+    def run_unset(self, args, state):
         new = state.copy()
         for arg in args:
-            if isinstance(arg, Field):
-                new.values[arg.text] = None
-        new.values["REPLY"] = None
+            new.values[arg.text if isinstance(arg, Field) else arg.source] = None
         return new, new
 
-    run_unset = run_mapfile = run_readarray = run_getopts = run_read
+    run_mapfile = run_readarray = run_getopts = run_unset
 
-    def run_eval(self, args, state, before):
+    def run_printf(self, args, state):
+        return self.run_unset(args[1:2], state) if args and args[0] == Field("-v") else None
+
+    def run_let(self, args, state):
+        new = self.summed(" ; ".join(arg.text for arg in args if isinstance(arg, Field)), state)
+        return new, new
+
+    def run_eval(self, args, state):
         text = " ".join(a.source if isinstance(a, Mystery) else a.text for a in args)
         if any(isinstance(a, Mystery) for a in args):
             self.hidden(text)
             return state.copy(folders=None), state
         return self.nested(text, state)
 
-    def run_trap(self, args, state, before):
+    def run_trap(self, args, state):
         if args and isinstance(args[0], Field) and args[0].text not in ("-", "", "-l", "-p"):
             self.traps.append(args[0].text)
         elif args and isinstance(args[0], Mystery):
             self.hidden(args[0].source)
 
-    def run_bash(self, args, state, before):
-        fed = self.fed
-        for place, arg in enumerate(args):
-            if isinstance(arg, Mystery) or not arg.text.startswith("-"):
-                return  # a script file: homebound does not read those
-            if re.fullmatch(r"-[a-z]*c[a-z]*", arg.text) and place + 1 < len(args):
-                self.command_text(args[place + 1], state)
-                return
-            if arg.text in ("-", "-s"):
+    def run_bash(self, args, state):
+        """bash [options] [-c TEXT | FILE]. With neither, or with -s, it reads commands from its standard input."""
+        args, runs_text = list(args), False
+        while args and isinstance(args[0], Field) and re.match(r"[-+].", args[0].text):
+            option = args.pop(0).text
+            if option == "--":
                 break
-        if fed is not None:
-            self.command_text(fed, state)
+            runs_text = runs_text or bool(re.fullmatch(r"-[a-zA-Z]*c[a-zA-Z]*", option))
+            if option == "-s":
+                args = []
+            elif re.fullmatch(r"[-+][a-zA-Z]*[oO]|--rcfile|--init-file", option):
+                args = args[1:]
+        if runs_text:
+            for body in args[:1]:
+                self.command_text(body, state)
+        elif args and isinstance(args[0], Mystery):
+            self.hidden(args[0].source)  # `bash <(...)`
+        elif not args or args[0].text in ("-", "/dev/stdin"):
+            text = self.input(self.source, state)
+            if text is not None:
+                self.command_text(text, state)
 
-    run_sh = run_zsh = run_dash = run_ksh = run_bash
+    run_sh = run_zsh = run_dash = run_ksh = run_ash = run_fish = run_csh = run_tcsh = run_bash
+    run_source = run_bash
+
+    def run_at(self, args, state):
+        return self.run_bash([], state)
+
+    run_batch = run_at
 
     def nested(self, text, state):
         try:
@@ -540,13 +621,13 @@ class Shell(Programs):
 
     # ── Commands that change files ──
 
-    def run_rm(self, args, state, before):
+    def run_rm(self, args, state):
         for target in options(args)[1]:
             self.change(target, state, core.STAY, "delete")
 
-    run_unlink = run_trash = run_trash_put = run_rm
+    run_unlink = run_trash = run_trash_put = run_srm = run_wipe = run_safe_rm = run_rm
 
-    def run_rmdir(self, args, state, before):
+    def run_rmdir(self, args, state):
         found, targets = options(args)
         for target in targets:
             self.change(target, state, core.STAY, "delete")
@@ -557,23 +638,25 @@ class Shell(Programs):
                     lead = "/" if target.text.startswith("/") else ""
                     self.change(Field(lead + text), state, core.STAY, "delete")
 
-    def run_shred(self, args, state, before):
+    def run_shred(self, args, state):
         for target in options(args, "-n", "-s", "--iterations", "--size", "--random-source")[1]:
             self.change(target, state, core.FOLLOW, "destroy")
 
-    def run_truncate(self, args, state, before):
-        for target in options(args, "-s", "-r", "--size", "--reference")[1]:
+    def run_truncate(self, args, state):
+        for target in options(args, "-s", "-r", "-l", "-o", "--size", "--reference", "--length", "--offset")[1]:
             self.change(target, state, core.FOLLOW, "empty")
 
-    def run_touch(self, args, state, before):
-        for target in options(args, "-d", "-t", "-r", "--date", "--reference")[1]:
+    run_fallocate = run_truncate
+
+    def run_touch(self, args, state):
+        for target in options(args, "-d", "-t", "-r", "-A", "--date", "--reference")[1]:
             self.change(target, state, core.FOLLOW, "change")
 
-    def run_tee(self, args, state, before):
+    def run_tee(self, args, state):
         for target in options(args)[1]:
             self.change(target, state, core.FOLLOW, "write to")
 
-    def run_mkdir(self, args, state, before):
+    def run_mkdir(self, args, state):
         for target in options(args, "-m", "--mode")[1]:
             self.known(target, "make")
             # `mkdir -p a/b/..` makes a, then a/b. What is there already is left as it is.
@@ -583,40 +666,53 @@ class Shell(Programs):
                 if not self.exists(part, state):
                     self.change(part, state, core.FOLLOW, "make")
 
-    def run_dd(self, args, state, before):
+    def run_dd(self, args, state):
         for arg in args:
             if isinstance(arg, Mystery) and "of=" in arg.source:
                 self.change(arg, state, core.FOLLOW, "write to")
             elif isinstance(arg, Field) and arg.text.startswith("of="):
                 self.change(Field(arg.text[3:]), state, core.FOLLOW, "write to")
 
-    def run_chmod(self, args, state, before):
+    def run_chmod(self, args, state):
         found, targets = options(args, "--reference", "--from")
         # A mode such as -x or -rwx looks like an option.
-        mode = any(re.fullmatch(r"-[rwxXstugo]+", name) for name, _ in found) or any(
-            name in ("--reference",) for name, _ in found)
+        mode = any(re.fullmatch(r"-[rwxXstugo]+", name) for name, _ in found) or has(found, "--reference", "-N")
         for target in targets if mode else targets[1:]:
             self.change(target, state, core.FOLLOW, "change")
+            if has(found, "-R", "--recursive") and has(found, "-L") and self.may_be_link(target, state):
+                raise Refuse("`%s` is or holds a link, and -L follows it. Leave out -L." % target.text)
 
-    run_chown = run_chgrp = run_chmod
 
-    def run_sed(self, args, state, before):
+    def run_chown(self, args, state):
+        """Like chmod, but the owner of a file is no part of the work in it, so this may go for .git too."""
+        found, targets = options(args, "--reference", "--from")
+        for target in targets if has(found, "--reference") else targets[1:]:
+            self.known(target, "change")
+            for one in self.now(target, state):
+                for place in self.spots(one, state):
+                    self.policy.ask_within(place, "change")
+            if has(found, "-R", "--recursive") and has(found, "-L") and self.may_be_link(target, state):
+                raise Refuse("`%s` is or holds a link, and -L follows it. Leave out -L." % target.text)
+
+    run_chgrp = run_chown
+
+    def run_sed(self, args, state):
         found, rest = options(args, "-e", "-f", "-l", "--expression", "--file", "--line-length")
-        if not any(name.startswith("-i") or name == "--in-place" for name, _ in found):
+        if not any(name.startswith(("-i", "-I")) or name == "--in-place" for name, _ in found):
             return
         rest = [arg for arg in rest if isinstance(arg, Mystery) or arg.text]  # `sed -i ''` on a Mac
-        if not any(name in ("-e", "-f", "--expression", "--file") for name, _ in found):
+        if not has(found, "-e", "-f", "--expression", "--file"):
             rest = rest[1:]
         for target in rest:
-            self.change(target, state, core.STAY, "edit")
+            self.change(target, state, core.FOLLOW if has(found, "--follow-symlinks") else core.STAY, "edit")
 
-    def run_mv(self, args, state, before):
+    def run_mv(self, args, state):
         return self.copy(args, state, moves=True)
 
-    def run_cp(self, args, state, before):
+    def run_cp(self, args, state):
         return self.copy(args, state)
 
-    def run_ln(self, args, state, before):
+    def run_ln(self, args, state):
         found, rest = options(args, "-t", "-S", "--target-directory", "--suffix")
         if len(rest) == 1 and isinstance(rest[0], Field) and rest[0].has_glob():
             raise unknown_target(rest[0], "link")
@@ -624,10 +720,10 @@ class Shell(Programs):
             args = args + [Field(".")]  # `ln -s ../x` makes ./x
         return self.copy(args, state, links=True)
 
-    def run_install(self, args, state, before):
+    def run_install(self, args, state):
         found, rest = options(args, "-m", "-o", "-g", "-t", "-S", "--mode", "--owner", "--group", "--target-directory")
         if any(name in ("-d", "--directory") for name, _ in found):
-            return self.run_mkdir(rest, state, before)
+            return self.run_mkdir(rest, state)
         return self.copy(args, state, values=("-m", "-o", "-g", "--mode", "--owner", "--group"))
 
     def copy(self, args, state, moves=False, links=False, values=()):
@@ -637,51 +733,51 @@ class Shell(Programs):
         into = [value for name, value in found if name in ("-t", "--target-directory")]
         if into and into[-1] is not None:
             to, sources, folder = into[-1], rest, True
-        elif rest and isinstance(rest[-1], Field) and rest[-1].has_glob():
-            raise unknown_target(rest[-1], "write to")  # the last match is where the others go
         elif len(rest) < 2:
-            if any(isinstance(arg, Mystery) for arg in rest):
+            if any(isinstance(arg, Mystery) or arg.has_glob() for arg in rest):
                 raise unknown_target(rest[0], "change")
             return None
         else:
             to, sources = rest[-1], rest[:-1]
-            whole = any(name in ("-T", "--no-target-directory") for name, _ in found)
-            folder = len(sources) > 1 or (not whole and self.is_folder(to, state))
-            if links and any(name in ("-n", "-h", "--no-dereference") for name, _ in found):
+            self.known(to, "write to")
+            if to.has_glob() and to.without is None:
+                raise unknown_target(to, "write to")  # the last match is where the others go
+            # None: it may be a folder, or a file with a new name.
+            folder = True if len(sources) > 1 else False if has(found, "-T", "--no-target-directory") else (
+                None if to.has_glob() else self.is_folder(to, state))
+            if links and has(found, "-n", "-h", "--no-dereference"):
                 # `ln -sfn` replaces a link, where plain `ln -s` would put the new one into the folder behind it.
-                self.known(to, "write to")
-                self.change(Field(to.text.rstrip("/"), to.active), state, core.STAY, "write to")
+                self.change(to.part(0, len(to.text.rstrip("/"))), state, core.STAY, "write to")
+        self.known(to, "write to")
         if moves:
             for source in sources:
                 self.change(source, state, core.STAY, "move")
+        trees = has(found, "-r", "-R", "-a", "--recursive", "--archive") and not links
         places = []
         if not folder:
             places += self.change(to, state, last, "write to")
-            if last == core.FOLLOW:
+            if trees:
                 self.through_links(sources[0], to, state)
-        else:
-            self.known(to, "write to")
-            if to.has_glob():
-                raise unknown_target(to, "write to")
-            for source in self.named(sources, to, state):
-                self.known(source, "copy")
-                plain = source.text.rstrip("/")
+        if folder is not False:
+            for source in sources if to.has_glob() else self.named(sources, to, state):
+                plain = "" if isinstance(source, Mystery) else source.text.rstrip("/")
                 name = plain.rsplit("/", 1)[-1]
-                if name in ("", ".", ".."):
-                    # The contents of a folder, or a name that depends on the disk.
-                    self.change_some(to, "*", state, "write to", whole=False)
-                    if last == core.FOLLOW:
-                        self.through_links(source, to, state)
-                    continue
-                front = to.text.rstrip("/") + "/"
-                shift = len(front) - (len(plain) - len(name))
-                child = Field(front + name, (i + shift for i in source.active if len(front) <= i + shift
-                                             < len(front) + len(name)))
-                places += self.change(child, state, last, "write to")
-                if last == core.FOLLOW:
+                if name in ("", ".", ".."):  # what is in a folder, or a name that depends on the disk
+                    child = to
+                    if plain and trees:  # through_links looks at each file in there
+                        self.change_some(to, "*", state, "write to", whole=False)
+                    else:
+                        self.change(in_folder(to, pattern("*")), state, last, "write to")
+                else:
+                    child = in_folder(to, source.part(len(plain) - len(name), len(plain)))
+                    places += self.change(child, state, last, "write to")
+                if trees:
                     self.through_links(source, child, state)
-        if links or any(self.may_be_link(source, state) for source in sources):
-            self.made.update(places)
+        keeps_links = moves or trees or has(found, "-P", "-d", "--no-dereference", "--preserve")
+        if links or keeps_links and any(self.may_be_link(source, state) for source in sources):
+            globs = [i for i in to.active if to.text[i] in "*?["]
+            folder = Field(to.text[: to.text.rfind("/", 0, min(globs)) + 1] or ".") if globs else to
+            self.made.update(places or self.spots(folder, state))
         return None
 
     def named(self, sources, to, state):
@@ -700,9 +796,15 @@ class Shell(Programs):
 
     def through_links(self, source, to, state):
         """`cp -r a b` writes through links that stand in b already, where a has a file of the same name."""
-        self.known(source, "copy")
+        if isinstance(source, Mystery):
+            if any(self.may_be_link(one, state) for one in self.now(to, state)):
+                raise unknown_target(source, "copy")
+            return
         if source.has_glob() or to.has_glob():
-            raise unknown_target(source, "copy")
+            for one in self.now(source, state):
+                for spot in self.now(to, state):
+                    self.through_links(one, spot, state)
+            return
         count = 0
         for folder in self.folders(source.text, state):
             try:
@@ -723,11 +825,18 @@ class Shell(Programs):
                         if link:
                             self.change(spot, state, core.FOLLOW, "write to")
 
-    def run_rsync(self, args, state, before):
+    def run_rsync(self, args, state):
         found, rest = options(args, "-e", "--rsh", "--exclude", "--include", "--filter", "-f", "--exclude-from",
-                              "--include-from", "--files-from", "--backup-dir", "--chmod", "--link-dest", "-T")
-        if len(rest) < 2 or any(name in ("-n", "--dry-run") for name, _ in found):
+                              "--include-from", "--files-from", "--backup-dir", "--chmod", "--link-dest", "-T", "--log-file",
+                              "--write-batch", "--partial-dir")
+        if len(rest) < 2 or has(found, "-n", "--dry-run"):
             return
+        for name, target in found:
+            if target and name in ("--log-file", "--write-batch", "--backup-dir", "--partial-dir"):
+                inside = name.endswith("-dir") and not target.text.startswith("/") and isinstance(rest[-1], Field)
+                target = in_folder(rest[-1], target) if inside else target
+                if ":" not in rest[-1].text.split("/")[0] or not name.endswith("-dir"):
+                    self.change(target, state, core.FOLLOW, "write to")
         to = rest[-1]
         if any(name == "--remove-source-files" for name, _ in found):
             for source in rest[:-1]:
@@ -741,92 +850,192 @@ class Shell(Programs):
         else:
             self.change_some(to, "*", state, "write to", whole=False)
 
-    def run_find(self, args, state, before):
-        starts, rest = [], list(args)
-        while rest and isinstance(rest[0], Field) and rest[0].text in ("-H", "-L", "-P"):
-            starts.append(rest.pop(0).text)
-        follows = "-L" in starts or "-H" in starts
-        starts = []
+    def run_find(self, args, state):
+        starts, rest, options_given = [], list(args), ""
+        while rest and isinstance(rest[0], Field) and re.fullmatch(r"-[HLPEXdsx]+|-O\d?|-[Df]", rest[0].text):
+            option = rest.pop(0).text
+            options_given += option
+            if option in ("-D", "-f") and rest:
+                starts += [rest.pop(0)][: option == "-f"]
         while rest and (isinstance(rest[0], Mystery) or not rest[0].text.startswith(("-", "(", "!"))):
             starts.append(rest.pop(0))
         starts = starts or [Field(".")]
         names = [arg.text if isinstance(arg, Field) else arg.source for arg in rest]
-        patterns = [names[i + 1] for i, name in enumerate(names[:-1]) if name in ("-name", "-iname")]
-        without = [names[i + 2] for i, name in enumerate(names[:-2])
-                   if name in ("!", "-not") and names[i + 1] in ("-path", "-wholename")]
-        negated = sum(name in ("!", "-not") for name in names) > len(without)
-        either = bool({"-o", "-or", ","} & set(names))
-        # With `-o` or `!` a name test does not hold for every match.
-        pattern = patterns[0] if patterns and not negated and not either else None
-        narrowed = any(name in ("-name", "-iname", "-path", "-ipath", "-regex", "-iregex") for name in names)
+        tests = Tests(names, modern="E" in options_given)
+        follows = "L" in options_given or "H" in options_given or "-follow" in tests.names
 
-        def every_match(verb):
-            for start in starts:
-                self.known(start, verb)
-                if follows or start.has_glob():
-                    raise Refuse("homebound cannot tell which files this `find` would %s. Start it from a plain "
-                                 "folder, without -L." % verb)
-                self.change_some(start, pattern, state, verb, whole=not narrowed, deep=True,
-                                 without=[] if either else left_out(start.text, without))
+        def every_match(place):
+            def ask(verb, trees=False, through=False):
+                for start in starts:
+                    self.known(start, verb)
+                    if follows:
+                        raise Refuse("homebound cannot tell which files this `find` would %s. Leave out -L and -H." % verb)
+                    for one in self.now(start, state):
+                        self.found(one, tests, place, state, verb, trees, through)
 
-        if "-delete" in names:
-            every_match("delete")
+            return ask
+
         for place, name in enumerate(names):
+            if name == "-delete":
+                every_match(place)("delete")
             if name in ("-fprint", "-fprint0", "-fls", "-fprintf") and place + 1 < len(rest):
                 self.change(rest[place + 1], state, core.FOLLOW, "write to")
-            if name not in ("-exec", "-execdir", "-ok", "-okdir"):
+            if name not in ACTIONS:
                 continue
             end = next((i for i in range(place + 1, len(names)) if names[i] in (";", "+")), len(names))
-            self.on_each(rest[place + 1 : end], state, every_match)
+            inner = state
+            if name in ("-execdir", "-okdir") and all(isinstance(start, Field) for start in starts):
+                spots = {show(spot) for start in starts for one in self.now(start, state) for spot in self.spots(one, state)}
+                inner = state.copy(folders=frozenset(spots) if len(spots) <= MOST else None)
+            self.on_each(rest[place + 1 : end], inner, every_match(place))
+
+    def found(self, start, tests, action, state, verb, trees, through):
+        """Asks about all that `find START TESTS` hands to one of its actions.
+
+        `trees` says that the action also takes what is below a folder, and `through` that it follows a link.
+        """
+        for top in self.spots(start, state, core.STAY):
+            if verb in DESTROYS and not tests.narrow():
+                self.policy.ask(top, verb)
+            self.policy.ask_within(top, verb)
+            if verb in ("delete", "move"):
+                self.removed.add(top)
+            for guarded in self.policy.guarded:
+                if core.under(folded(guarded), folded(top)):
+                    self.policy.ask(top, verb)
+                if core.under(folded(top), folded(guarded)) and os.path.lexists(show(guarded)):
+                    self.guard(start.text, top, guarded, tests, action, verb, trees)
+            root = File(start.text, os.path.basename(start.text.rstrip("/")) or start.text, 0,
+                        "d" if os.path.isdir(show(top)) else None)
+            tests.look(root)
+            if action in root.reached and (trees or verb == "delete" and start.text not in (".", "./")):
+                self.policy.ask(top, verb)
+            if through:
+                self.linked(start.text, top, tests, action, state, verb)
+
+    def guard(self, start, top, guarded, tests, action, verb, trees):
+        """Refuses if `find` hands over something guarded, or with `trees` a folder that holds it."""
+        try:
+            files = files_below(start, show(top), show(guarded), 200000)
+        except OverflowError:
+            raise Refuse("%s is too large to look through. Start from a folder further down." % show(guarded))
+        handed, pruned, above = set(), set(), {full for full, _ in files if len(full) < len(show(guarded))}
+        for full, file in files:
+            if file.kind == "d":
+                file.empty = frozenset([all(os.path.join(full, name) in handed for name in os.listdir(full))])
+            elif file.kind == "f":
+                file.empty = frozenset([os.path.getsize(full) == 0])
+            tests.look(file)
+            if action in file.reached:
+                handed.add(full)
+            if file.pruned:
+                pruned.add(full)
+        for full, file in files:
+            if full not in handed or full in above and not trees or file.kind == "d" and verb in ("edit", "replace", "empty"):
+                continue
+            ways = [full[:i] for i, c in enumerate(full) if c == "/" and i >= len(show(top))]
+            if not pruned & set(ways):
+                raise Refuse("This would also %s %s, which %s. Add `-not -path './.git*'` to the `find`, or start it from a "
+                             "folder further down." % (verb, full, "holds guarded files" if full in above else "is guarded"))
+
+    def linked(self, start, top, tests, action, state, verb):
+        """Asks about the places behind the links that `find` hands to a command that follows them."""
+        if not tests.reaches_links(action):
+            return
+        count, top = 0, show(top)
+        for at, folders, files in os.walk(top):
+            for name in list(folders) + files:
+                count += 1
+                if count > 200000:
+                    raise Refuse("%s is too large to look through. Add `-type f`, or start further down." % top)
+                full = os.path.join(at, name)
+                rest = os.path.relpath(full, top)
+                link = os.path.islink(full)
+                file = File(start.rstrip("/") + "/" + rest, name, rest.count("/") + 1, "l" if link else "d")
+                if link or name in folders:
+                    tests.look(file)
+                    if link and action in file.reached:
+                        self.change(Field(full), state, core.FOLLOW, verb)
+                    if file.pruned and name in folders:
+                        folders.remove(name)
 
     def on_each(self, args, state, every_match):
         """A command that `find -exec` or `xargs` runs on files. {} stands for them."""
-        plain = [a for a in unwrap(args) if isinstance(a, Mystery) or a.text != "{}"]
+        args = unwrap(args)
+        plain = [arg for arg in args if isinstance(arg, Mystery) or arg.text != "{}"]
         if not plain or isinstance(plain[0], Mystery):
             return
-        name = plain[0].text.rsplit("/", 1)[-1]
+        name = plain_name(plain[0].text)
         if name in ("sh", "bash", "zsh", "dash"):
             self.hidden(" ".join(a.source if isinstance(a, Mystery) else a.text for a in plain))
             return
-        if name in ("mv", "cp", "ln", "install", "rsync", "dd"):
-            raise Refuse("homebound cannot follow `%s` when it is run on a list of files. Name the files, or loop over "
-                         "them with `for`." % name)
+        found = options([arg for arg in plain[1:] if isinstance(arg, Field)])[0]
         verbs = {"rm": "delete", "unlink": "delete", "rmdir": "delete", "shred": "destroy", "truncate": "empty",
                  "touch": "change", "chmod": "change", "chown": "change", "chgrp": "change", "tee": "write to"}
         verbs.update({name: "delete" for name in ("rimraf", "trash", "trash-put", "del-cli")})
         verbs.update({name: "replace" for name in ("gzip", "gunzip", "bzip2", "bunzip2", "xz", "unxz", "zstd")})
-        inline = name == "sed" and any(isinstance(a, Field) and a.text.startswith(("-i", "--in-place")) for a in plain)
+        inline = name == "sed" and any(option.startswith(("-i", "-I", "--in-place")) for option, _ in found)
         inline = inline or name in ("perl", "ruby") and any(
             isinstance(a, Field) and re.match(r"-[0-9acdlnpswtTuUWX]*i", a.text) for a in plain)
         if name in verbs or inline:
-            every_match(verbs.get(name, "edit"))
-            if name in ("rm", "unlink", "rmdir", "shred", "tee"):
+            verb = verbs.get(name, "edit")
+            trees = has(found, "-r", "-R", "--recursive") or name in ("rimraf", "trash", "trash-put", "del-cli")
+            through = verb in ("destroy", "empty", "change", "write to") and not has(found, "-h", "--no-dereference")
+            every_match(verb, trees, through or verb == "replace" and has(found, "-f", "--force"))
+            if len(plain) > 1:
                 self.launch(plain, state)  # any files that are named beside {}
+            return
+        if name == "mv":
+            every_match("move", True)
+            args = [Field("cp") if arg is plain[0] else arg for arg in args]
+        if len(args) == len(plain) and not any(isinstance(arg, Field) and re.search(r"\{\S*\}", arg.text) for arg in args):
+            args = args + [Field("{}")]
+        # The files are not known here, only what else is named.
+        self.launch([Mystery(arg.text) if isinstance(arg, Field) and re.search(r"\{\S*\}", arg.text) else arg
+                     for arg in args], state)
 
-    def run_xargs(self, args, state, before):
-        rest = list(args)
-        valued = ("-n", "-P", "-I", "-L", "-s", "-d", "-a", "-E")
+    def run_xargs(self, args, state):
+        rest, slot, source = list(args), None, self.source
+        valued = ("-n", "-P", "-I", "-L", "-s", "-d", "-a", "-E", "-J", "--max-args", "--max-procs", "--max-lines",
+                  "--delimiter", "--arg-file", "--max-chars")
         while rest and isinstance(rest[0], Field) and rest[0].text.startswith("-"):
             option = rest.pop(0).text
-            if option in valued and rest:
-                value = rest.pop(0)
-                if option == "-I" and isinstance(value, Field):
-                    rest = [Field("{}") if isinstance(a, Field) and a.text == value.text else a for a in rest]
+            value = rest.pop(0) if option in valued and rest else None
+            if option in ("-I", "-J") and isinstance(value, Field):
+                slot = value.text
+            elif re.match(r"-[IJ].|--replace=.", option):
+                slot = option[2:] if option[1] != "-" else option.split("=", 1)[1]
+            elif option in ("-i", "--replace"):
+                slot = "{}"
+            elif option.startswith(("-a", "--arg-file")):
+                source = Simple([], [], [])  # a file
+        find = self.find_of(source, state)
+        listed = None if find is not None else self.listing(source, state)
+        if listed:
+            for field in listed if slot else [None]:
+                self.launch([fill(arg, slot, field) for arg in rest] if slot else rest + listed, state)
+            return
+        if slot:
+            rest = [Field(arg.text.replace(slot, "{}")) if isinstance(arg, Field) and slot in arg.text else arg for arg in rest]
+        if find is not None:
+            self.run_find(find + [Field("-exec")] + rest + ([] if slot else [Field("{}")]) + [Field(";")], state)
+            return
 
-        def every_match(verb):
-            node = before
-            if isinstance(node, Simple) and node.words and node.words[0].bare() == "find":
-                ways = [self.expand(word, state) for word in node.words[1:]]
-                if all(len(way) == 1 for way in ways):
-                    found = [field for way in ways for field in way[0] if not (
-                        isinstance(field, Field) and field.text in ("-print", "-print0"))]
-                    word = {"delete": "rm"}.get(verb, "touch")
-                    self.run_find(found + [Field("-exec"), Field(word), Field("{}"), Field(";")], state, None)
-                    return
-            raise Refuse("`xargs` would %s files that homebound cannot see. Name them, or use `find ... -delete`."
-                         % verb)
+        def every_match(verb, *_):
+            raise Refuse("`xargs` would %s files that homebound cannot see. Name them, or let `find`, `grep -l`, `rg -l` or "
+                         "`git ls-files` list them." % verb)
 
         self.on_each(rest, state, every_match)
+
+    def find_of(self, source, state):
+        """The arguments of the `find` that `xargs` reads from, or None if it is something else."""
+        if not isinstance(source, Simple) or not source.words or source.words[0].bare() != "find":
+            return None
+        ways = [self.expand(word, state) for word in source.words[1:]]
+        fields = [field for way in ways for field in way[0]]
+        if any(len(way) != 1 for way in ways) or any(isinstance(f, Field) and f.text in ACTIONS for f in fields):
+            return None
+        return [field for field in fields if not (isinstance(field, Field) and field.text in ("-print", "-print0"))]
 
     # ── Targets ──
 
@@ -859,13 +1068,9 @@ class Shell(Programs):
 
     def may_be_link(self, target, state):
         """Is this a link, or a folder that holds one?"""
-        if isinstance(target, Mystery) or target.has_glob():
+        if isinstance(target, Mystery):
             return True
-        for folder in self.folders(target.text, state):
-            try:
-                spot = show(self.place(target.text, folder, state, core.STAY))
-            except core.Unclear:
-                return True
+        for spot in [show(place) for one in self.now(target, state) for place in self.spots(one, state, core.STAY)]:
             if os.path.islink(spot):
                 return True
             count = 0
@@ -880,7 +1085,7 @@ class Shell(Programs):
             return ["/"]
         if state.folders is None:
             raise Refuse("homebound cannot tell which folder this command is in when it reaches `%s`. Use a full path, "
-                         "or a plain `cd folder && ...`." % shorten(text))
+                         "or `cd folder && ...`, with brackets around it in a loop." % shorten(text))
         return sorted(state.folders)
 
     def place(self, text, folder, state, last):
@@ -933,25 +1138,29 @@ class Shell(Programs):
         begin = text.rfind("/", 0, glob) + 1
         end = text.find("/", glob)
         lead = Field(text[:begin] or ".")
-        pattern = text[begin : end if end >= 0 else len(text)]
-        if any(i not in target.active and text[i] in "*?[" for i in range(begin, begin + len(pattern))):
+        name = text[begin : end if end >= 0 else len(text)]
+        if any(i not in target.active and text[i] in "*?[" for i in range(begin, begin + len(name))):
             raise unknown_target(target, verb)  # partly quoted
-        if "**" in pattern:
-            self.change_some(lead, text.rstrip("/").rsplit("/", 1)[-1], state, verb, whole=pattern == text[begin:],
-                             deep=True)
+        if name == "**":
+            rest, without = [piece for piece in text[begin:].split("/")[1:] if piece], target.without or ()
+            if ".." in rest:
+                raise unknown_target(target, verb)
+            if target.without is None and rest:  # to a shell that does not know `**`, it is `*`
+                self.change(target.part(0, glob) + target.part(glob + 1), state, last, verb)
+            self.change_some(lead, rest[-1] if rest else "*", state, verb, whole=not rest and verb in DESTROYS, deep=True,
+                             without=without)
+            if last == core.FOLLOW or len(rest) > 1:
+                for link in self.below_now(lead, rest[0] if rest else "*", state, without, only_links=True):
+                    self.change(pattern("/".join([link.text] + rest[1:])), state, last, verb)
             return []
         if end < 0:
-            self.change_some(lead, pattern, state, verb, whole=verb in ("delete", "move", "destroy", "empty"))
-            if last == core.FOLLOW:
-                for one in self.children(lead, pattern, state):
-                    self.change(one, state, last, verb)
-            return []
-        for one in self.children(lead, pattern, state):
-            shift = len(one.text) - end
-            self.change(Field(one.text + text[end:], (i + shift for i in target.active if i >= end)), state, last, verb)
+            self.change_some(lead, name, state, verb, whole=verb in DESTROYS)
+        if end >= 0 or last == core.FOLLOW:
+            for one in self.now(target, state):
+                self.change(one, state, last, verb)
         return []
 
-    def children(self, lead, pattern, state):
+    def children(self, lead, name, state):
         """What stands in a folder now and matches a pattern, as full paths."""
         found = []
         for folder in self.folders(lead.text, state):
@@ -960,7 +1169,55 @@ class Shell(Programs):
                 names = sorted(os.listdir(show(place)))
             except (core.Unclear, OSError):
                 continue  # nothing there, so nothing matches
-            found += [Field(show(place + (name,))) for name in names if matches(pattern, name)]
+            for made in self.made:
+                if core.inside(place, made) and matches(name, made[len(place)]):
+                    raise unclear(lead.text + "/" + name, "this same command puts a link there first")
+            found += [Field(show(place + (one,))) for one in names if matches(name, one)]
+        return found
+
+    def now(self, target, state):
+        """The paths that a glob stands for at this moment, and one for a file that is not there yet."""
+        text = target.text
+        glob = min((i for i in target.active if text[i] in "*?["), default=None)
+        if glob is None:
+            return [target]
+        begin, end = text.rfind("/", 0, glob) + 1, text.find("/", glob)
+        lead, name = Field(text[:begin] or "."), text[begin : end if end >= 0 else len(text)]
+        rest = target.part(end) if end >= 0 else None
+        if name == "**":
+            if rest and "/" in rest.text.strip("/"):
+                raise unknown_target(target, "change")
+            found, rest = self.below_now(lead, rest.text.strip("/") if rest else "*", state, target.without or ()), None
+        else:
+            found = self.children(lead, name, state)
+        if len(found) > 5000:
+            raise Refuse("`%s` stands for too many files for homebound to check." % shorten(text))
+        found.append(Field(text[:begin] + "homebound-new"))
+        return [last for one in found for last in self.now(one + rest, state)] if rest else found
+
+    def below_now(self, lead, name, state, without, only_links=False):
+        """All that stands anywhere below a folder now and matches a pattern."""
+        found, count = [], 0
+        for place in self.spots(lead, state):
+            if any(core.inside(place, made) for made in self.made):
+                raise unclear(lead.text, "this same command puts a link there first")
+            for at, folders, files in os.walk(show(place)):
+                folders[:] = [folder for folder in folders if folder not in without]
+                count += len(folders) + len(files)
+                if count > 200000:
+                    raise Refuse("%s is too large to look through. Start from a folder further down." % show(place))
+                found += [Field(os.path.join(at, one)) for one in folders + files if matches("_" + name, "_" + one)
+                          and (not only_links or os.path.islink(os.path.join(at, one)))]
+        return found
+
+    def spots(self, target, state, last=core.FOLLOW):
+        """The places that a path may lead to, one for each folder that the command may be in."""
+        found = []
+        for folder in self.folders(target.text, state):
+            try:
+                found.append(self.place(target.text, folder, state, last))
+            except core.Unclear as error:
+                raise unclear(target.text, error)
         return found
 
     def change_some(self, lead, pattern, state, verb, whole, deep=False, without=()):
@@ -968,35 +1225,21 @@ class Shell(Programs):
 
         `whole` says that this may be all of it. All of the project is too much, some of it is not.
         """
-        for folder in self.folders(lead.text, state):
-            try:
-                place = self.place(lead.text, folder, state, core.STAY if deep else core.FOLLOW)
-            except core.Unclear as error:
-                raise unclear(lead.text, error)
-            everything = whole and (pattern is None or not pattern.strip("*"))
-            if deep and pattern is not None and matches("_" + pattern, "_" + lead.text.rstrip("/").rsplit("/", 1)[-1]):
-                everything = True  # `find a -name a` finds a itself
-            self.policy.ask_some(place, pattern, verb, everything, deep, without)
-            if verb in ("delete", "move"):
-                self.removed.add(place)
-
-
-def left_out(start, paths):
-    """The folders that `find START -not -path PATH` leaves out: (name, whether it must stand right in START)."""
-    found = []
-    for path in paths:
-        name = path[:-2].rsplit("/", 1)[-1]
-        if path == "*/%s/*" % name:
-            found.append((name, False))
-        elif path == "%s/%s/*" % (start, name):
-            found.append((name, True))
-    return [(name, direct) for name, direct in found if not set("*?[\\") & set(name)]
-
+        everything = whole and (pattern is None or not pattern.strip("*"))
+        for one in self.now(lead, state):
+            for place in self.spots(one, state, core.STAY if deep else core.FOLLOW):
+                self.policy.ask_some(place, pattern, verb, everything, deep, without)
+                if verb in ("delete", "move"):
+                    self.removed.add(place)
 
 def matches(pattern, name):
     if name.startswith(".") and not pattern.startswith("."):
         return False
     return fnmatch.fnmatchcase(core.fold(name), core.fold(pattern).replace("[^", "[!"))
+
+
+def folded(place):
+    return tuple(map(core.fold, place))
 
 
 def shorten(text):
@@ -1012,48 +1255,3 @@ def unknown_target(target, verb):
     text = target.source if isinstance(target, Mystery) else target.text
     return Refuse("homebound cannot tell what `%s` stands for, so it cannot tell what this command would %s. "
                   "Write the path out." % (shorten(text), verb))
-
-
-WRAPPERS = {  # commands that run another command, with their options that take a value
-    "sudo": ("-u", "-g", "-h", "-p", "-C", "-T", "-U", "-D", "-R", "--user", "--group"), "doas": ("-u", "-C"),
-    "command": (), "builtin": (), "exec": ("-a",), "nohup": (), "setsid": (), "caffeinate": ("-t", "-w"),
-    "nice": ("-n",), "ionice": ("-c", "-n", "-p"), "stdbuf": ("-i", "-o", "-e"), "time": ("-f", "-o"),
-    "busybox": (), "toybox": (), "chronic": (), "unbuffer": (), "arch": (), "fakeroot": ("-l", "-s", "-i", "-b"),
-    "strace": ("-o", "-e", "-p", "-s", "-a", "-u", "-E", "-P", "-I", "-O", "-S"), "ltrace": ("-o", "-e", "-p", "-s", "-a", "-u"),
-    "taskset": ("-c", "--cpu-list"), "xvfb-run": ("-e", "-f", "-n", "-p", "-s"),
-    "systemd-run": ("-p", "-u", "-E", "-H", "-M", "--unit", "--property", "--setenv", "--description", "--slice"),
-    "npx": ("-p", "--package"), "bunx": (), "pnpx": (),
-    "timeout": ("-s", "-k", "--signal", "--kill-after"), "gtimeout": ("-s", "-k"), "env": ("-u", "--unset"),
-}
-RUNS = {("npm", "exec"), ("npm", "x"), ("pnpm", "exec"), ("pnpm", "dlx"), ("yarn", "exec"), ("yarn", "dlx"), ("bun", "x")}
-
-
-def unwrap(args):
-    """`sudo -u ann env A=1 rm x` is `rm x`."""
-    args = list(args)
-    while args and isinstance(args[0], Field):
-        name = args[0].text.rsplit("/", 1)[-1]
-        if len(args) > 1 and isinstance(args[1], Field) and (name, args[1].text) in RUNS:
-            args, name = args[1:], "npx"
-        if name not in WRAPPERS:
-            break
-        rest, valued = args[1:], WRAPPERS[name]
-        given = {arg.text for arg in rest if isinstance(arg, Field)}
-        while rest and isinstance(rest[0], Field) and rest[0].text.startswith("-"):
-            option = rest.pop(0).text
-            if option in ("-D", "--chdir", "-C") and name in ("sudo", "env") or option.startswith(
-                    ("--chdir=", "-S", "--split-string")) and name == "env":
-                raise Refuse("homebound does not follow `%s %s`. Use `cd folder && ...`." % (name, option))
-            if option in valued and rest:
-                rest.pop(0)
-            if option == "--":
-                break
-        if name == "env":
-            while rest and isinstance(rest[0], Field) and re.match(r"\w+=", rest[0].text):
-                rest.pop(0)
-        if name in ("timeout", "gtimeout") and rest or name == "taskset" and rest and not given & {"-c", "--cpu-list"}:
-            rest.pop(0)
-        if name in ("npx", "bunx", "pnpx") and rest and isinstance(rest[0], Field):
-            rest[0] = Field(re.sub(r"(?<=.)@.*", "", rest[0].text))  # `npx rimraf@5`
-        args = rest
-    return args

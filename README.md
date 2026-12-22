@@ -16,13 +16,13 @@ no: This would delete /home/ann/photos, which is outside the project folder, /ho
 $ homebound check 'cd build && rm -rf *'
 yes
 $ homebound check 'cd build; rm -rf *'
-no: This would delete the whole project folder, /home/ann/app.
+no: This would delete the whole project folder, /home/ann/app. This is what happens if `cd build` fails. Join the two with `&&`.
 $ homebound check 'rm -rf $BUILD_DIR/'
 no: homebound cannot tell what `$BUILD_DIR/` stands for, so it cannot tell what this command would delete. Write the path out.
 $ homebound check 'for d in build ../photos; do rm -rf "$d"; done'
 no: This would delete /home/ann/photos, which is outside the project folder, /home/ann/app. [...]
 $ homebound check "find . -name '*.idx' -delete"
-no: This would also delete files in /home/ann/app/.git/objects, which is guarded. [...]
+no: This would also delete /home/ann/app/.git/objects/pack/pack-1.idx, which is guarded. [...]
 ```
 
 Look closely at two of those:

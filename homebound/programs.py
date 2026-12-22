@@ -7,10 +7,23 @@ the files that they change. What a program does beyond its arguments, homebound 
 import re
 
 from . import core
-from .parts import Field, Mystery, Refuse, options, options_first
+from .parts import Field, Mystery, Refuse, fill, in_folder, options, options_first
+from .values import HIDDEN
+from .wrappers import take_options
 
-LOSES = {"checkout", "clean", "mv", "reset", "restore", "rm", "stash", "switch"}  # these can lose work
-ADDS = {"add", "am", "apply", "cherry-pick", "commit", "init", "merge", "pull", "rebase", "revert", "submodule"}
+LOSES = {"checkout", "checkout-index", "clean", "filter-branch", "filter-repo", "mv", "read-tree", "reset", "restore", "rm",
+         "stash", "switch"}  # these can lose work
+ADDS = {"add", "am", "apply", "cherry-pick", "commit", "gc", "init", "lfs", "maintenance", "merge", "prune", "pull", "rebase",
+        "replace", "revert", "update-index", "update-ref"}
+# These change something unless they have one of the first words, or only if they have one of the options or more words.
+# `fetch` and `push` are in no list: in another project they lose nothing.
+READS_WITHOUT = {
+    "stash": (("list", "show"), ()), "submodule": ((None, "status", "summary"), ()), "bisect": (("log", "view"), ()),
+    "notes": ((None, "list", "show"), ()), "reflog": ((None, "show", "exists", "list"), ()), "sparse-checkout": (("list",), ()),
+    "remote": ((None, "show", "get-url"), ()), "worktree": (("list", "add", "remove", "move"), ()),
+    "branch": ((), ("-d", "-D", "-m", "-M", "-c", "-C", "-f", "-u", "--delete", "--move", "--force", "--unset-upstream")),
+    "tag": ((), ("-d", "--delete", "-a", "-s", "-f", "-m")),
+}
 QUIET = {"tar": ("-O", "--to-stdout", "-t", "--list"), "unzip": ("-l", "-t", "-p", "-c", "-v", "-z", "-Z"),
          "zip": ("-c", "--test"), "gzip": ("-c", "-l", "-t", "--stdout", "--to-stdout", "--list", "--test")}
 
@@ -28,6 +41,13 @@ def far(arg):
     """`host:path` is on another computer."""
     text = plain(arg)
     return text is not None and ":" in text.split("/")[0]
+
+def git_at(target, here):
+    """A path as git reads it after `-C here`."""
+    if here is None or isinstance(target, Mystery) or target.text.startswith("/"):
+        return target
+    return in_folder(here, target)
+
 
 class Programs:
     # ── Helpers ──
@@ -55,8 +75,14 @@ class Programs:
         at = None
         for folder in folders:
             self.known(folder, "write to")
-            at = folder if at is None or folder.text.startswith("/") else Field(at.text.rstrip("/") + "/" + folder.text)
+            at = folder if at is None or folder.text.startswith("/") else in_folder(at, folder)
         return at
+
+    def quoted_commands(self, args, state):
+        """Each argument that holds a space is a command of its own, as for `tmux new 'npm test'`."""
+        for arg in args:
+            if re.search(r"\s", arg.source if isinstance(arg, Mystery) else arg.text):
+                self.command_text(arg, state)
 
     def command_text(self, body, state, login=False):
         """Text that another shell runs."""
@@ -70,68 +96,83 @@ class Programs:
 
     # ── git ──
 
-    def run_git(self, args, state, before):
+    def run_git(self, args, state):
         places, rest = [], list(args)
         while rest and isinstance(rest[0], Field) and rest[0].text.startswith("-"):
-            option = rest.pop(0).text
-            if option in ("-C", "-c", "--git-dir", "--work-tree", "--namespace") and rest:
+            option, _, value = rest.pop(0).text.partition("=")
+            value = Field(value) if value else None
+            if value is None and option in ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env") and rest:
                 value = rest.pop(0)
-                if option in ("-C", "--work-tree"):
-                    places.append(value)
-            elif option.startswith("--work-tree="):
-                places.append(Field(option.split("=", 1)[1]))
+            if option in ("-C", "--git-dir", "--work-tree"):
+                places.append((option, value))
+        for name, option in (("GIT_DIR", "--git-dir"), ("GIT_WORK_TREE", "--work-tree")):
+            if name in state.values:
+                places += [(option, value) for value in state.values[name] or [Mystery("$" + name)]]
         if not rest or isinstance(rest[0], Mystery):
             return
         what, rest = rest[0].text, rest[1:]
-        handler = {"clone": self.git_clone, "worktree": self.git_worktree, "config": self.git_config,
-                   "archive": self.git_output, "format-patch": self.git_output}.get(what)
-        if handler is None and what not in LOSES | ADDS:
-            return
-        if any(isinstance(place, Mystery) for place in places) and what in ADDS:
-            return
-        here = self.deeper(places, state)
-        if handler is not None:
-            return handler(rest, state, here)
+        found, plain_args = options(rest, "-m", "-F", "--sort", "--format", "--contains", "-o", "--output", "--prefix",
+                                    "--output-directory", "-x", "--exec", "--directory")
         texts = [plain(arg) for arg in rest]
-        if "--dry-run" in texts or what == "clean" and any(re.fullmatch(r"-[a-zA-Z]*n[a-zA-Z]*", t or "") for t in texts):
+        first = plain(plain_args[0]) if plain_args else None
+        writes = what in LOSES | ADDS
+        if what in READS_WITHOUT:
+            allowed, needed = READS_WITHOUT[what]
+            writes = first not in allowed if allowed else has(found, *needed) or bool(plain_args) and what != "branch"
+        if any(isinstance(value, Mystery) for _, value in places) and what not in LOSES:
             return
-        if what == "stash" and texts[:1] in (["list"], ["show"]):
-            return
-        if what == "submodule" and texts[:1] in ([], ["status"], ["summary"]):
+        here = self.deeper([value for option, value in places if option == "-C"], state)
+        others = [git_at(value.part(0, len(re.sub(r"(?<=.)/?\.git/?$", "", value.text)) or None), here)
+                  if isinstance(value, Field) and value.text.strip("/") != ".git" else value if isinstance(value, Mystery)
+                  else git_at(Field("."), here) for option, value in places if option != "-C" and value]
+        for body in values(found, "-x", "--exec") if what == "rebase" else plain_args[1:2] if (what, first) == (
+                "submodule", "foreach") and len(plain_args) == 2 else ():
+            self.command_text(body, state)
+        if what == "bisect" and first == "run":
+            self.launch(rest[1:], state)
+        for target in [value for name, value in found if name == "--output" and value]:
+            self.saves(git_at(target, here), state)
+        handler = {"clone": self.git_clone, "worktree": self.git_worktree, "config": self.git_config,
+                   "archive": self.git_output, "format-patch": self.git_output, "bundle": self.git_output,
+                   "checkout-index": self.git_output}.get(what)
+        if handler is not None:
+            handler(rest, state, here)
+        if not writes or "--dry-run" in texts or what in ("clean", "mv", "rm", "add") and any(
+                re.fullmatch(r"-[a-zA-Z]*n[a-zA-Z]*", text or "") for text in texts):
             return
         if what == "init":
-            target = options(rest, "-b", "--initial-branch", "--template", "--separate-git-dir")[1][:1]
-            here = self.deeper(places + target, state)
-        self.git_in(here, state, what)
+            found, rest = options(rest, "-b", "--initial-branch", "--template", "--separate-git-dir")
+            for target in values(found, "--separate-git-dir"):
+                self.change(git_at(target, here), state, core.FOLLOW, "write to")
+            here = git_at(rest[0], here) if rest else here
+        for spot in others or [here]:
+            self.git_in(spot, state, what)
 
     def git_in(self, here, state, what):
         """git may work in the project and below it, but not on another one."""
         here = here or Field(".")
-        if not here.text.startswith("/") and state.folders is None and what in ADDS:
+        self.known(here, "change with git")
+        if not here.text.startswith("/") and state.folders is None and what not in LOSES:
             return
-        for folder in self.folders(here.text, state):
-            try:
-                place = self.place(here.text, folder, state, core.FOLLOW)
-            except core.Unclear:
-                raise Refuse("homebound cannot tell where `%s` leads, so it cannot tell what `git %s` would change."
-                             % (here.text, what))
-            self.policy.ask_within(place, "run `git %s` in" % what)
-
-    def git_at(self, target, here):
-        """A path as git reads it after `-C here`."""
-        if here is None or isinstance(target, Mystery) or target.text.startswith("/"):
-            return target
-        shift = len(here.text.rstrip("/")) + 1
-        return Field(here.text.rstrip("/") + "/" + target.text, (i + shift for i in target.active))
+        for one in self.now(here, state):
+            for place in self.spots(one, state):
+                self.policy.ask_within(place, "run `git %s` in" % what)
 
     def git_clone(self, args, state, here):
-        _, rest = options(args, "-b", "-o", "-c", "-j", "-u", "--branch", "--origin", "--config", "--depth", "--jobs",
-                          "--reference", "--filter", "--template", "--separate-git-dir", "--upload-pack")
+        found, rest = options(args, "-b", "-o", "-c", "-j", "-u", "--branch", "--origin", "--config", "--depth", "--jobs",
+                              "--reference", "--filter", "--template", "--separate-git-dir", "--upload-pack")
+        for target in values(found, "--separate-git-dir"):
+            self.change(git_at(target, here), state, core.FOLLOW, "write to")
         if len(rest) > 1:
-            self.change(self.git_at(rest[1], here), state, core.FOLLOW, "write to")
+            target = git_at(rest[1], here)
+            self.known(target, "write to")
+            if target.text.rstrip("/").rsplit("/", 1)[-1] in ("", ".", ".."):
+                self.git_in(target, state, "clone")  # git does this only if the folder is empty
+            else:
+                self.change(target, state, core.FOLLOW, "write to")
         elif rest and plain(rest[0]):
             name = re.sub(r"\.git$", "", rest[0].text.rstrip("/")).replace(":", "/").rsplit("/", 1)[-1]
-            self.change(self.git_at(Field(name or "clone"), here), state, core.FOLLOW, "write to")
+            self.change(git_at(Field(name or "clone"), here), state, core.FOLLOW, "write to")
         elif rest:
             self.into(here or Field("."), state)
 
@@ -139,7 +180,7 @@ class Programs:
         what, args = (plain(args[0]), args[1:]) if args else (None, [])
         rest = options(args, "-b", "-B", "--reason")[1]
         for target in {"add": rest[:1], "remove": rest[:1], "move": rest[:2]}.get(what, []):
-            self.change(self.git_at(target, here), state, core.STAY, "delete" if what == "remove" else "write to")
+            self.change(git_at(target, here), state, core.STAY, "delete" if what == "remove" else "write to")
 
     def git_config(self, args, state, here):
         found, rest = options(args, "-f", "--file", "--type", "--default", "--comment", "--value")
@@ -152,24 +193,37 @@ class Programs:
             raise Refuse("This would change the git settings of the user or of the whole computer. Leave out --global "
                          "to change them for this project only.")
         for file in values(found, "-f", "--file") if writes else ():
-            self.change(self.git_at(file, here), state, core.FOLLOW, "write to")
+            self.change(git_at(file, here), state, core.FOLLOW, "write to")
+        if writes and not has(found, "-f", "--file"):
+            self.git_in(here, state, "config")
 
     def git_output(self, args, state, here):
-        for target in values(options(args, "-o", "--output", "--output-directory")[0], "-o", "--output",
-                             "--output-directory"):
-            self.arrive(self.git_at(target, here), state)
+        found, rest = options(args, "-o", "--output", "--output-directory", "--prefix")
+        for target in values(found, "-o", "--output", "--output-directory", "--prefix"):
+            self.arrive(git_at(target, here), state)
+        if rest and plain(rest[0]) == "create":  # git bundle create FILE
+            for target in rest[1:2]:
+                self.saves(git_at(target, here), state)
 
-    def run_gh(self, args, state, before):
-        texts = [plain(arg) for arg in args[:2]]
-        if texts == ["repo", "clone"]:
-            self.git_clone(args[2:], state, None)
+    def run_gh(self, args, state):
+        first, rest = [plain(arg) for arg in args[:2]], list(args[2:])
+        if first in (["repo", "clone"], ["gist", "clone"]):
+            self.git_clone([arg for i, arg in enumerate(rest) if Field("--") not in rest[: i + 1]], state, None)
+        elif first in (["release", "download"], ["run", "download"]):
+            found, _ = options(rest, "-D", "--dir", "-O", "--output", "-p", "--pattern", "-R", "--repo", "-n", "--name", "-A",
+                               "--archive")
+            for target in values(found, "-O", "--output"):
+                self.saves(target, state)
+            if not has(found, "-O", "--output"):
+                self.into((values(found, "-D", "--dir") or [Field(".")])[-1], state)
 
     # ── Archives ──
 
-    def run_tar(self, args, state, before):
+    def run_tar(self, args, state):
         valued = ("-f", "-C", "-T", "-X", "-b", "-I", "-H", "-K", "-N", "-V", "-g", "-L", "-F", "--file", "--directory",
                   "--exclude", "--files-from", "--exclude-from", "--transform", "--strip-components", "--format",
-                  "--use-compress-program", "--mode", "--owner", "--group", "--mtime", "-s", "--one-top-level")
+                  "--use-compress-program", "--mode", "--owner", "--group", "--mtime", "-s", "--listed-incremental",
+                  "--warning", "--checkpoint-action")
         args = list(args)
         if args and plain(args[0]) and re.fullmatch(r"[A-Za-z]+", args[0].text):  # `tar xzf a.tgz`
             letters, args, first = args[0].text, args[1:], []
@@ -181,32 +235,36 @@ class Programs:
         found, rest = options(args, *valued)
         if has(found, *QUIET["tar"]):
             return
+        places = values(found, "-C", "--directory")
+        for target in values(found, "-g", "--listed-incremental"):
+            self.saves(target, state)
         if has(found, "-x", "--extract", "--get"):
             if has(found, "-P", "--absolute-names"):
                 raise Refuse("With -P the archive itself says where its files go, which homebound cannot see.")
-            places = values(found, "-C", "--directory")
             for end in range(1, len(places) + 1):
                 self.into(self.deeper(places[:end], state), state)
             if not places:
                 self.into(Field("."), state)
+            for target in values(found, "--one-top-level"):
+                self.into(git_at(target, self.deeper(places, state)), state)
         elif has(found, "-c", "-r", "-u", "-A", "--create", "--append", "--update", "--delete"):
             for target in values(found, "-f", "--file"):
                 if not far(target):
                     self.saves(target, state)
             if has(found, "--remove-files"):
-                here = self.deeper(values(found, "-C", "--directory"), state)
+                here = self.deeper(places, state)
                 for target in rest:
-                    self.change(self.git_at(target, here), state, core.STAY, "delete")
+                    self.change(git_at(target, here), state, core.STAY, "delete")
 
     run_bsdtar = run_gtar = run_tar
 
-    def run_unzip(self, args, state, before):
+    def run_unzip(self, args, state):
         found, _ = options(args, "-d", "-P")
         if not has(found, *QUIET["unzip"]):
             places = values(found, "-d")
             self.into(places[-1] if places else Field("."), state)
 
-    def run_zip(self, args, state, before):
+    def run_zip(self, args, state):
         found, rest = options(args, "-b", "-n", "-P", "-s", "-t", "-tt", "-O", "--out")
         for target in values(found, "-O", "--out") or rest[:1]:
             self.saves(target, state)
@@ -214,7 +272,7 @@ class Programs:
             for target in rest[1:]:
                 self.change(target, state, core.STAY, "delete")
 
-    def run_7z(self, args, state, before):
+    def run_7z(self, args, state):
         rest = [arg for arg in args if isinstance(arg, Mystery) or not arg.text.startswith("-")]
         what = plain(rest[0]) if rest else None
         if what in ("x", "e"):
@@ -226,7 +284,7 @@ class Programs:
 
     run_7za = run_7zz = run_7zr = run_7z
 
-    def run_gzip(self, args, state, before):
+    def run_gzip(self, args, state):
         found, rest = options(args, "-S", "-T", "-M", "-D", "-o", "--suffix", "--threads")
         if values(found, "-o"):  # zstd
             self.saves(values(found, "-o")[-1], state)
@@ -239,33 +297,36 @@ class Programs:
                 self.saves(target, state, core.FOLLOW, "replace")  # with -f they also go through a link
 
     run_gunzip = run_bzip2 = run_bunzip2 = run_xz = run_unxz = run_lzma = run_unlzma = run_zstd = run_unzstd = run_gzip
+    run_brotli = run_gzip
     run_pigz = run_unpigz = run_pbzip2 = run_gzip
 
     # ── Downloads and copies between computers ──
 
-    def run_curl(self, args, state, before):
+    def run_curl(self, args, state):
         found, _ = options(
             args, "-o", "-H", "-d", "-X", "-u", "-A", "-e", "-b", "-c", "-D", "-F", "-T", "-K", "-x", "-w", "-m", "-r", "-E",
             "-C", "-Q", "-U", "-Y", "-y", "-z", "-P", "-t", "--output", "--output-dir", "--cookie-jar", "--dump-header",
             "--header", "--data", "--data-raw", "--data-binary", "--data-urlencode", "--json", "--request", "--user",
             "--user-agent", "--form", "--url", "--write-out", "--max-time", "--connect-timeout", "--retry", "--proxy",
-            "--trace", "--trace-ascii", "--etag-save")
+            "--trace", "--trace-ascii", "--etag-save", "--stderr", "--hsts", "--alt-svc", "--libcurl")
         folder = values(found, "--output-dir")
         here = folder[-1] if folder else None
         self.known(here or Field("."), "write to")
         for target in values(found, "-o", "--output"):
             if plain(target) != "-":
-                self.saves(self.git_at(target, here), state)
-        for target in values(found, "-c", "-D", "--cookie-jar", "--dump-header", "--trace", "--trace-ascii", "--etag-save"):
+                self.saves(git_at(target, here), state)
+        for target in values(found, "-c", "-D", "--cookie-jar", "--dump-header", "--trace", "--trace-ascii", "--etag-save",
+                             "--stderr", "--hsts", "--alt-svc", "--libcurl"):
             self.saves(target, state)
         if has(found, "-O", "--remote-name", "--remote-name-all"):
             self.into(here or Field("."), state)
 
-    def run_wget(self, args, state, before):
+    def run_wget(self, args, state):
         found, _ = options(args, "-O", "-P", "-o", "-a", "-U", "-e", "-t", "-T", "-w", "-Q", "-D", "-A", "-R", "-l", "-i", "-B",
                            "-I", "-X", "--output-document", "--directory-prefix", "--output-file", "--append-output",
-                           "--header", "--user-agent", "--tries", "--timeout", "--user", "--password", "--post-data")
-        for target in values(found, "-o", "-a", "--output-file", "--append-output"):
+                           "--header", "--user-agent", "--tries", "--timeout", "--user", "--password", "--post-data",
+                           "--save-cookies", "--warc-file")
+        for target in values(found, "-o", "-a", "--output-file", "--append-output", "--save-cookies", "--warc-file"):
             self.saves(target, state)
         files, folders = values(found, "-O", "--output-document"), values(found, "-P", "--directory-prefix")
         if files:
@@ -273,35 +334,56 @@ class Programs:
         elif not has(found, "--spider", "-V", "--version", "-h", "--help"):
             self.into(folders[-1] if folders else Field("."), state)
 
-    def run_scp(self, args, state, before):
-        _, rest = options(args, "-c", "-F", "-i", "-J", "-l", "-o", "-P", "-S", "-X", "-D")
+    def run_aria2c(self, args, state):
+        found, _ = options(args, "-d", "-o", "-s", "-x", "-j", "-i", "-k", "--dir", "--out")
+        here = (values(found, "-d", "--dir") or [Field(".")])[-1]
+        self.into(here, state)
+        for target in values(found, "-o", "--out"):
+            self.saves(git_at(target, here), state)
+
+    def run_scp(self, args, state):
+        _, rest = options(args, "-c", "-F", "-i", "-J", "-l", "-o", "-P", "-S", "-X", "-D", "-b", "-B", "-R")
         if len(rest) > 1 and not far(rest[-1]):
             self.arrive(rest[-1], state)
 
-    def run_ditto(self, args, state, before):
+    run_sftp = run_rcp = run_scp
+
+    def run_mkdirp(self, args, state):
+        return self.run_mkdir(args, state)
+
+    def run_ditto(self, args, state):
         _, rest = options(args, "--arch", "--bom")
         if len(rest) > 1:
             self.arrive(rest[-1], state)
 
+    run_ncp = run_cpy = run_cpy_cli = run_copyfiles = run_ditto
+
     # ── Edits in place, and programs with an output file ──
 
-    def run_perl(self, args, state, before):
+    def run_perl(self, args, state):
         rest, edits, code = list(args), False, False
         while rest and isinstance(rest[0], Field) and rest[0].text.startswith("-") and rest[0].text != "-":
             option = rest.pop(0).text
             if option == "--":
                 break
             edits = edits or bool(re.match(r"-[0-9acdlnpswtTuUWX]*i", option))
-            if re.fullmatch(r"-(?!-|[MmIFi])[A-Za-z0-9]*[eE]", option):
+            found = re.match(r"-(?![-MmiFIrCx])[0-9acdlnpstTuUvwWX]*(i.*)?[eE](.*)", option)
+            if found:
                 code = True
+                rest = rest if found[2] and not found[1] else rest[1:]
+            elif option in ("-I", "-r"):
                 rest = rest[1:]
         if edits:
             for target in rest if code else rest[1:]:
                 self.change(target, state, core.STAY, "edit")
 
+    def run_uniq(self, args, state):
+        for target in options(args, "-f", "-s", "-w")[1][1:2]:
+            self.saves(target, state)
+
     run_ruby = run_perl
 
-    def run_awk(self, args, state, before):
+    def run_awk(self, args, state):
         found, rest = options(args, "-i", "-f", "-v", "-F", "--include", "--file", "--assign", "--field-separator")
         if any(plain(value) == "inplace" for value in values(found, "-i", "--include")):
             for target in rest if has(found, "-f", "--file") else rest[1:]:
@@ -309,49 +391,71 @@ class Programs:
 
     run_gawk = run_awk
 
-    def run_sort(self, args, state, before):
+    def run_sort(self, args, state):
         for target in values(options(args, "-k", "-t", "-S", "-T", "-o", "--output", "--key")[0], "-o", "--output"):
             self.saves(target, state)
 
-    def run_split(self, args, state, before):
+    def run_split(self, args, state):
         _, rest = options(args, "-b", "-l", "-n", "-C", "-a", "-t", "--bytes", "--lines", "--number", "--suffix-length",
                           "--additional-suffix", "--filter")
         self.known(rest[1] if len(rest) > 1 else Field("x"), "write to")
-        self.saves(Field(rest[1].text + "aa", rest[1].active) if len(rest) > 1 else Field("xaa"), state)
+        self.saves((rest[1] if len(rest) > 1 else Field("x")) + "aa", state)
 
-    def run_csplit(self, args, state, before):
+    def run_csplit(self, args, state):
         for target in values(options(args, "-f", "-b", "-n", "--prefix")[0], "-f", "--prefix") or [Field("xx")]:
             self.known(target, "write to")
-            self.saves(Field(target.text + "00", target.active), state)
+            self.saves(target + "00", state)
 
-    def run_patch(self, args, state, before):
-        found, rest = options(args, "-d", "-i", "-o", "-p", "-r", "-F", "-B", "-D", "-V", "-z", "--directory", "--input", "--output")
+    def run_patch(self, args, state):
+        found, rest = options(args, "-d", "-i", "-o", "-p", "-r", "-F", "-B", "-D", "-V", "-z", "--directory", "--input", "--output",
+                              "--reject-file")
         if has(found, "--dry-run", "-C", "--check"):
             return
         here = self.deeper(values(found, "-d", "--directory"), state)
         targets = values(found, "-o", "--output") or rest[:1]
-        for target in targets:
-            self.saves(self.git_at(target, here), state)
+        for target in targets + values(found, "-r", "--reject-file"):
+            self.saves(git_at(target, here), state)
         if not targets:
             self.into(here or Field("."), state)
 
-    def run_sponge(self, args, state, before):
+    def run_chflags(self, args, state):
+        """chflags, chattr and xattr change things about a file that are not in it."""
+        for target in options(args)[1][1:]:
+            self.change(target, state, core.FOLLOW, "change")
+
+    def run_xattr(self, args, state):
+        found, rest = options(args)
+        if has(found, "-c", "-d", "-w"):
+            for target in rest[0 if has(found, "-c") else 2 if has(found, "-w") else 1 :]:
+                self.change(target, state, core.FOLLOW, "change")
+
+    def run_link(self, args, state):
+        for target in options(args)[1][1:2]:
+            self.change(target, state, core.FOLLOW, "make")
+
+    def run_runuser(self, args, state):
+        found, rest = take_options("runuser", list(args), ("-u", "-g", "-G", "--user", "--group"))
+        if has(found, "-u", "--user"):
+            return self.launch(rest, state)
+        return self.run_su(args, state)
+
+    def run_sponge(self, args, state):
         for target in options(args)[1]:
             self.change(target, state, core.FOLLOW, "write to")
 
     run_mkfifo = run_sponge
 
-    def run_mknod(self, args, state, before):
+    def run_mknod(self, args, state):
         for target in options(args, "-m", "--mode")[1][:1]:
             self.change(target, state, core.FOLLOW, "make")
 
-    def run_crontab(self, args, state, before):
+    def run_crontab(self, args, state):
         found, _ = options(args, "-u")
         if args and not has(found, "-l", "-V", "-h", "--help"):
             raise Refuse("This would change the scheduled tasks of the user, which are outside the project. The user can "
                          "do it themselves.")
 
-    def run_rename(self, args, state, before):
+    def run_rename(self, args, state):
         found, rest = options(args)
         if not has(found, "-n", "--nono", "--no-act"):
             for target in rest[1:]:
@@ -359,24 +463,28 @@ class Programs:
 
     # ── Programs that delete ──
 
-    def run_rimraf(self, args, state, before):
-        return self.run_rm(args, state, before)
+    def run_rimraf(self, args, state):
+        return self.run_rm(args, state)
 
     run_del = run_del_cli = run_trash_cli = run_rimraf
 
-    def run_gio(self, args, state, before):
+    run_chattr = run_chflags
+
+    def run_gio(self, args, state):
         if args and plain(args[0]) in ("trash", "remove"):
-            return self.run_rm(args[1:], state, before)
+            return self.run_rm(args[1:], state)
 
     # ── Programs that run another command ──
 
-    def run_su(self, args, state, before):
+    run_tmux = run_hyperfine = run_concurrently = run_nodemon = run_watchexec = quoted_commands
+
+    def run_su(self, args, state):
         found, rest = options(args, "-c", "-s", "-g", "-G", "-w", "--command", "--shell")
         login = has(found, "-l", "--login") or any(plain(arg) == "-" for arg in rest)
         for body in values(found, "-c", "--command"):
             self.command_text(body, state, login)
 
-    def run_script(self, args, state, before):
+    def run_script(self, args, state):
         found, rest = options(args, "-c", "-O", "-I", "-B", "-T", "-t", "-m", "-E", "--command")
         for body in values(found, "-c", "--command"):
             self.command_text(body, state)
@@ -384,12 +492,12 @@ class Programs:
         if len(rest) > 1:  # `script -q /dev/null rm x` on a Mac
             self.launch(rest[1:], state)
 
-    def run_watch(self, args, state, before):
+    def run_watch(self, args, state):
         _, rest = options_first(args, "-n", "--interval")
         text = " ".join(arg.source if isinstance(arg, Mystery) else arg.text for arg in rest)
         self.command_text(Mystery(text) if any(isinstance(arg, Mystery) for arg in rest) else Field(text), state)
 
-    def run_flock(self, args, state, before):
+    def run_flock(self, args, state):
         _, rest = options_first(args, "-w", "-E", "--timeout", "--wait", "--conflict-exit-code")
         rest = rest[1:]
         if rest and plain(rest[0]) in ("-c", "--command"):
@@ -398,12 +506,12 @@ class Programs:
         elif rest:
             self.launch(rest, state)
 
-    def run_parallel(self, args, state, before):
+    def run_parallel(self, args, state):
         found, rest = options_first(args, "-j", "-a", "-N", "-n", "-S", "-I", "--jobs", "--arg-file", "--colsep", "--joblog",
                                     "--timeout", "--delay", "--retries")
         at = next((i for i, arg in enumerate(rest) if plain(arg) in (":::", ":::+", "::::")), None)
         if at is None:
-            return self.run_xargs(rest, state, before)
+            return self.run_xargs(rest, state)
         work, given = rest[:at], [arg for arg in rest[at + 1 :] if plain(arg) not in (":::", ":::+")]
         if plain(rest[at]) != ":::" or any(re.search(r"\{[^}]", plain(arg) or "") for arg in work):
             given = [Mystery("what `parallel` fills in")]
@@ -412,32 +520,50 @@ class Programs:
                 text = work[0].text if "{}" in work[0].text else work[0].text + " {}"
                 self.command_text(Mystery(text) if isinstance(value, Mystery) else Field(text.replace("{}", value.text)),
                                   state)
-            elif any(plain(arg) == "{}" for arg in work):
-                self.launch([value if plain(arg) == "{}" else arg for arg in work], state)
-            elif any("{}" in (plain(arg) or "") for arg in work):
-                self.launch([arg if "{}" not in (plain(arg) or "") else Mystery(arg.text) if isinstance(value, Mystery)
-                             else Field(arg.text.replace("{}", value.text)) for arg in work], state)
-            else:
+            elif not any("{}" in (plain(arg) or "") for arg in work):
                 self.launch(work + [value], state)
+            elif isinstance(value, Mystery):
+                self.launch([Mystery(arg.text) if "{}" in (plain(arg) or "") else arg for arg in work], state)
+            else:
+                self.launch([fill(arg, "{}", value) for arg in work], state)
 
-    def run_fd(self, args, state, before):
+    def fd_files(self, args):
+        """Where `fd` starts, patterns for the names that it finds or None, whether it finds everything, and which folders
+        it leaves out. Gives nothing if it follows links."""
+        if any(isinstance(arg, Mystery) for arg in args):
+            return None
+        found, rest = options(args, "-e", "-t", "-d", "-E", "-c", "-j", "-S", "-o", "-C", "--extension", "--type", "--exclude",
+                              "--max-depth", "--search-path", "--base-directory", "--size", "--changed-within",
+                              "--changed-before", "--threads", "--color", "--owner", "--max-results")
+        if has(found, "-L", "--follow"):
+            return None
+        base = self.deeper(values(found, "--base-directory", "-C"), None)
+        starts = [git_at(start, base) for start in values(found, "--search-path") + rest[1:]] or [base or Field(".")]
+        ends = values(found, "-e", "--extension")
+        if ends and not any(end.has_glob() for end in ends):
+            names = ["*." + end.text.lstrip(".") for end in ends]
+        else:
+            names = [None]
+        whole = names == [None] and (not rest or plain(rest[0]) in ("", ".", ".*"))
+        return starts, names, whole, () if has(found, "-H", "-u", "--hidden", "--unrestricted") else HIDDEN
+
+    def run_fd(self, args, state):
         texts = [plain(arg) for arg in args]
         at = next((i for i, text in enumerate(texts) if text in ("-x", "-X", "--exec", "--exec-batch")), None)
         if at is None:
             return
-        found, rest = options(args[:at], "-e", "-t", "-d", "-E", "-c", "-j", "-S", "-o", "--extension", "--type", "--exclude",
-                              "--max-depth", "--search-path", "--base-directory", "--size", "--changed-within",
-                              "--changed-before", "--threads", "--color", "--owner", "--max-results")
-        base = self.deeper(values(found, "--base-directory", "-C"), state)
-        starts = [self.git_at(start, base) for start in values(found, "--search-path") + rest[1:]] or [base or Field(".")]
-        narrowed = bool(rest and plain(rest[0]) not in ("", ".", ".*")) or has(found, "-e", "--extension")
-        hidden = has(found, "-H", "-u", "--hidden", "--unrestricted")
-        without = () if hidden else [(".git", False), (".claude", False), (".homebound.json", False)]
+        found = self.fd_files(args[:at])
 
-        def every_match(verb):
+        def every_match(verb, trees=False, through=False):
+            if found is None:
+                raise Refuse("homebound cannot tell which files this `fd` would %s." % verb)
+            starts, names, whole, without = found
             for start in starts:
-                self.known(start, verb)
-                self.change_some(start, None, state, verb, whole=not narrowed, deep=True, without=without)
+                for name in names:
+                    self.change_some(start, name, state, verb, whole=whole, deep=True, without=without)
+                    if through:
+                        for link in self.below_now(start, name or "*", state, without, only_links=True):
+                            self.change(link, state, core.FOLLOW, verb)
 
         self.on_each(args[at + 1 :], state, every_match)
 

@@ -21,6 +21,7 @@ class Policy:
         environment = os.environ if environment is None else environment
         self.environment = {name: environment[name] for name in ("HOME", "TMPDIR", "CLAUDE_PROJECT_DIR", "CDPATH")
                             if environment.get(name)}
+        self.names = set(environment)
         self.temporary = (environment.get("TMPDIR") or tempfile.gettempdir()).rstrip("/") or "/tmp"
         self.project = self.locate(project)
         settings = self.settings()
@@ -97,7 +98,7 @@ class Policy:
     def ask_some(self, place, pattern, verb, everything, deep, without=()):
         """As `ask`, for things in a folder: children that match a pattern, or anything below it if `deep`.
 
-        `without` holds what the command leaves out, as effects.left_out gives it.
+        `without` holds the names of folders that the command leaves out.
         """
         if everything or not any(core.under(folder, place) for folder in self.folders):
             self.ask(place, verb)
@@ -107,15 +108,16 @@ class Policy:
             if core.under(below, folded):
                 self.ask(place, verb)
             names = guarded[len(place) :]
-            if not core.under(folded, below) or any(name in (names[:1] if direct else names)
-                                                    for name, direct in without):
+            if not core.under(folded, below) or any(name in names for name in without):
                 continue
             if not deep:
                 if matches(pattern, names[0]):
                     self.ask(guarded, verb)
+            elif not os.path.lexists(show(guarded)):
+                continue
             elif pattern is None or any(found_by(pattern, name) for name in itertools.chain(names, names_in(guarded))):
-                raise Refuse("This would also %s files in %s, which is guarded. With `find`, add "
-                             "`-not -path './.git/*'`, or start from a folder further down." % (verb, show(guarded)))
+                raise Refuse("This would also %s files in %s, which is guarded. Leave out .git, "
+                             "or start from a folder further down." % (verb, show(guarded)))
 
 
 def found_by(pattern, name):

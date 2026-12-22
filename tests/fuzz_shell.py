@@ -60,7 +60,7 @@ def simple(rng):
         "find %s -type f -not -path './.git/*' -delete" % p, "true", "false", "exit",
         "x=%s" % p, "x=%s; rm -rf \"$x\"" % p, "x=%s; rm -rf \"$x/%s\"" % (p, q), "x=$(pwd); rm -rf \"$x/%s\"" % p,
         "pushd %s > /dev/null" % p, "popd > /dev/null", "eval 'rm -rf %s'" % p, "trap 'rm -rf %s' EXIT" % p,
-    ] + programs(rng, p, q))
+    ] + programs(rng, p, q) + lists(rng, p, q))
 
 
 def programs(rng, p, q):
@@ -80,6 +80,43 @@ def programs(rng, p, q):
         "x=rm; $x -rf %s" % p, "$NOTHING rm -rf %s" % p, "find %s -type f -exec gzip -f {} +" % p,
         "flock /dev/null rm -rf %s" % p, "script -qc 'rm -rf %s' /dev/null" % p, "taskset 1 rm -rf %s" % p,
         "rsync -a --remove-source-files %s/ %s" % (p, q), "CDPATH=%s; cd %s && rm -rf %s" % (p, rng.choice(NAMES), q),
+    ]
+
+
+def lists(rng, p, q):
+    """Commands that work on what another command prints, or on what a variable holds."""
+    name, end = rng.choice(["a", "b", "*.txt", "*", "HEAD"]), rng.choice(["a", "b", ".txt", "x"])
+    action = rng.choice(['rm -rf "$f"', 'touch "$f"', 'echo hi > "$f"', 'cp z.tar "$f"', 'cp z.tar "$f/"', 'chmod 700 "$f"',
+                         'mv "$f" "${f%%%s}y"' % end, 'cp z.tar "${f%%%s}b"' % end, 'rm -rf "${f%/*}/b"',
+                         'mv "$f" "%s/$(basename "$f")"' % q, 'cp -r "$f" "%s/${f##*/}"' % q, 'touch "$(dirname "$f")/a"',
+                         '(cd "$f" && rm -rf a)', 'cd "$f"; rm -rf b; cd -', 'ln -s "$f" "$f.l"', 'mkdir -p "$f/x"'])
+    batch = rng.choice(["rm -rf", "touch", "sed -i s/x/y/", "chmod 700", "gzip -f", "rm -f", "cp -t %s" % q])
+    tests = rng.choice(["-name '%s'" % name, "\\( -name a -o -name '%s' \\)" % name, "-type f", "-not -path './.git/*'",
+                        "-mindepth 1 -maxdepth 1 ! -name .git", "-name .git -prune -o -name '%s'" % name, "-type d -empty",
+                        "-path ./.git -prune -o -type f", "-path '*/a/*'", "! -name '%s'" % name, "-maxdepth 1", "-type l"])
+    return [
+        "find %s %s -exec %s {} +" % (p, tests, batch), "find %s %s -delete" % (p, tests),
+        "find %s %s -print | xargs %s" % (p, tests, batch), "find %s %s -print | sort | head -3 | xargs %s" % (p, tests, batch),
+        "find %s %s -exec cp {} %s \\;" % (p, tests, q), "find %s %s -exec mv {} %s \\;" % (p, tests, q),
+        "find %s %s -execdir rm -rf %s \\;" % (p, tests, q),
+        "for f in $(find %s %s -print); do %s; done" % (p, tests, action),
+        "find %s %s -print | while read -r f; do %s; done" % (p, tests, action),
+        "for f in %s/*; do %s; done" % (p, action), "for f in %s/*/; do %s; done" % (p, action),
+        "for f in %s %s; do %s; done" % (p, q, action), "for f in $(ls -d %s/*); do %s; done" % (p, action),
+        "grep -rl x %s | xargs %s" % (p, batch), "grep -rl z %s --exclude-dir=.git | xargs %s" % (p, batch),
+        "for f in $(grep -rl x %s); do %s; done" % (p, action), "f=%s; %s" % (p, action),
+        "echo %s %s | xargs %s" % (p, q, batch), "echo %s | xargs -I{} rm -rf {}/%s" % (p, q),
+        "printf '%%s\\n' %s %s | while read f; do %s; done" % (p, q, action), "ls %s | xargs -I{} rm -rf %s/{}" % (p, q),
+        "while read f; do %s; done <<'E'\n%s\nE" % (action, p), "while read f; do %s; done < <(echo %s)" % (action, p),
+        "cd %s; cd -; rm -rf %s" % (p, q), "pushd %s; popd; rm -rf %s" % (p, q), "pushd %s; cd %s; popd; rm -rf a" % (p, q),
+        "touch %s/{1..3}" % p, "rm -rf %s/{a..c}" % p, "mkdir -p %s/$(date +%%F)/x" % p, "echo $$ > %s/$$" % p,
+        "for ((i = 0; i < 3; i++)); do ln -s %s l$i; rm -rf l$i/a; done" % p, "ln -s %s l1; touch l*; rm -rf l*/a" % p,
+        "rm -rf %s/**/a" % p, "rm -rf %s/*/%s" % (p, q), "touch %s/*/b" % p, "chmod 700 %s/*" % p, "cp -r %s/* %s" % (p, q),
+        "x=$(cat <<'E'\nrm -rf %s\nE\n); bash -c \"$x\"" % p, "cat <<'E' | bash\ncd %s\nrm -rf %s\nE" % (p, q),
+        "{ bash; } <<'E'\nrm -rf %s\nE" % p, "bash -euo pipefail -c 'rm -rf %s'" % p, "eval \"$(echo rm -rf %s)\"" % p,
+        "GIT_DIR=%s/.git git reset -q --hard" % p, "git --git-dir=%s/.git --work-tree=%s reset -q --hard" % (p, q),
+        "timeout --kill-after 1 5 rm -rf %s" % p, "uniq /dev/null %s" % p, "rm -rf \"${x:-%s}\"" % p,
+        "install -D z.tar %s/x/y" % p, "x=%s; rm -rf \"$(dirname \"$x\")\"/%s" % (p, q), "chmod -R u+w %s" % p,
     ]
 
 

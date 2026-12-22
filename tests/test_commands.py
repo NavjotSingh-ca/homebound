@@ -66,6 +66,7 @@ find . -name '*.log' | xargs rm -f
 find . -type d -name node_modules -prune -exec rm -rf '{}' +
 find . -name '*.idx' -not -path './.git/*' -delete
 find build -type f -delete
+find . -name '*.txt' -o -name '*.md' -delete
 find build -name build -exec rm -rf {} +
 find src -mtime +3 -print
 mv src/a.py src/b.py
@@ -331,7 +332,6 @@ find @APP -name app -exec rm -rf {} +
 find @APP -name 'a*' -delete
 find . -name .git -prune -o -exec rm -rf {} +
 find . -not -name '*.py' -delete
-find . -name '*.txt' -o -name '*.md' -delete
 find -L . -name '*.txt' -delete
 find build -name x -exec rm -rf ../other \;
 find . -name '*.txt' -exec sh -c 'rm "$1"' _ {} \;

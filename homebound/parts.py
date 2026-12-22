@@ -6,19 +6,47 @@ class Refuse(Exception):
 
 
 class Field:
-    """One argument after expansion. `active` holds the positions of characters that can start a glob."""
+    """One argument after expansion. `active` holds the positions of characters that can start a glob.
 
-    def __init__(self, text, active=frozenset()):
+    A glob in a loop variable, or in what a command such as `find` or `date` prints, stands for one name at a time.
+    Then `without` is not None, and holds names that are not part of any of those paths, such as `.git`.
+    """
+
+    def __init__(self, text, active=frozenset(), without=None):
         self.text, self.active = text, frozenset(i for i in active if 0 <= i < len(text))
+        self.without = without
 
     def __eq__(self, other):
-        return isinstance(other, Field) and (self.text, self.active) == (other.text, other.active)
+        return isinstance(other, Field) and self.key() == other.key()
 
     def __hash__(self):
-        return hash((self.text, self.active))
+        return hash(self.key())
+
+    def key(self):
+        return self.text, self.active, self.without
+
+    def __add__(self, more):
+        more = more if isinstance(more, Field) else Field(more)
+        without = self.without if more.without is None else (self.without or ()) + more.without
+        return Field(self.text + more.text, self.active | {i + len(self.text) for i in more.active}, without)
+
+    def part(self, start=0, end=None):
+        """A piece of the text, with its globs."""
+        return Field(self.text[start:end], (i - start for i in self.active), self.without)
 
     def has_glob(self):
         return any(self.text[i] in "*?[" for i in self.active)
+
+    def one_at_a_time(self):
+        return Field(self.text, self.active, self.without or ())
+
+
+def pattern(text, without=()):
+    """A glob that stands for one name at a time."""
+    return Field(text, (i for i, c in enumerate(text) if c in "*?["), without)
+
+
+NUMBER = pattern("[0-9-]*")
 
 
 class Mystery:
@@ -65,3 +93,17 @@ def options_first(args, *valued):
             break
         end += text in valued
     return options(args[:end], *valued)[0], list(args[end:])
+
+
+def in_folder(folder, name):
+    return folder.part(0, len(folder.text.rstrip("/"))) + "/" + name
+
+
+def fill(arg, slot, field):
+    """What `xargs -I slot` makes of an argument."""
+    if isinstance(arg, Mystery) or slot not in arg.text:
+        return arg
+    pieces, found = arg.text.split(slot), Field("")
+    for piece in pieces[:-1]:
+        found = found + piece + field
+    return found + pieces[-1]

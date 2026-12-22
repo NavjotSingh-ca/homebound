@@ -15,21 +15,21 @@ class Text:
 
 
 class Var:
-    """$NAME or ${NAME}."""
+    """$NAME, ${NAME}, or with an operator and a word after it, ${NAME%.js}."""
 
-    def __init__(self, name, quoted):
-        self.name, self.quoted = name, quoted
+    def __init__(self, name, quoted, op=None, word=None):
+        self.name, self.quoted, self.op, self.word = name, quoted, op, word
 
 
 class Sub:
-    """$(...), `...`, <(...) or >(...). `script` is the list inside."""
+    """$(...), `...`, <(...) or >(...). `script` is the list inside. `sign` is "<" or ">" for the last two."""
 
-    def __init__(self, script, quoted):
-        self.script, self.quoted = script, quoted
+    def __init__(self, script, quoted, sign=None):
+        self.script, self.quoted, self.sign = script, quoted, sign
 
 
 class Unknown:
-    """An expansion that homebound does not work out, such as ${x%.*} or $((1 + 1))."""
+    """An expansion that homebound does not work out, such as ${x//a/b} or $((1 + 1))."""
 
     def __init__(self, source):
         self.source = source
@@ -70,7 +70,7 @@ class Script:
 
 
 class Shape:
-    """if, while, for, case, ( ), { }, ! and functions."""
+    """if, while, for, case, ( ), (( )), { }, ! and functions."""
 
     def __init__(self, kind, scripts, redirects=(), name=None, words=()):
         self.kind, self.scripts, self.redirects, self.name, self.words = kind, scripts, list(redirects), name, words
@@ -167,7 +167,7 @@ class Reader:
         raise CannotRead("a `%s` is missing" % closing)
 
     def sum(self):
-        """Skips `(( ... ))`. If the brackets do not close together, they are subshells: goes back and says no."""
+        """Reads `(( ... ))`. If the brackets do not close together, they are subshells: goes back and gives None."""
         back = self.i
         self.i += 2
         try:
@@ -176,16 +176,16 @@ class Reader:
             text = None
         if text is None or not self.at(")"):
             self.i = back
-            return False
+            return None
         if "$(" in text or "`" in text:
             raise CannotRead("it runs a command inside (( ))")
         self.i += 1
-        return True
+        return text
 
     def dollar(self, quoted):
         start = self.i
         self.i += 1
-        if self.at("((") and self.sum():
+        if self.at("((") and self.sum() is not None:
             return Unknown(self.s[start : self.i])
         if self.at("("):
             self.i += 1
@@ -193,7 +193,7 @@ class Reader:
         if self.at("{"):
             self.i += 1
             body = self.balanced("{", "}")
-            return Var(body, quoted) if is_name(body) else Unknown(self.s[start : self.i])
+            return self.operation(body, quoted) or Unknown(self.s[start : self.i])
         if self.at("'") and not quoted:
             return self.escaped()
         end = self.i
@@ -206,6 +206,22 @@ class Reader:
             return Text("$", True)
         name, self.i = self.s[self.i : end], end
         return Var(name, quoted)
+
+    def operation(self, body, quoted):
+        """${NAME}, ${NAME:-word}, ${NAME%word} and the like, or None for anything harder."""
+        if is_name(body):
+            return Var(body, quoted)
+        found = re.fullmatch(r"([A-Za-z_]\w*)(:?[-=?]|%%?|##?)(.*)", body, re.S)
+        if not found or "$(" in body or "`" in body:
+            return None
+        inner = Reader(found[3], self.depth + 1)
+        if re.search(r"[\s#;&|()<>]", found[3]):
+            return None if re.search(r"[$'\"\\]", found[3]) else Var(
+                found[1], quoted, found[2], Word([Text(found[3], False)], found[3]))
+        try:
+            return Var(found[1], quoted, found[2], inner.word() or Word([], ""))
+        except CannotRead:
+            return None
 
     def escaped(self):
         """$'...'"""
@@ -283,7 +299,7 @@ class Reader:
             if c in "<>":
                 if self.s[self.i + 1 : self.i + 2] == "(" and self.i == start:
                     self.i += 2
-                    parts.append(Sub(self.inside(")"), False))
+                    parts.append(Sub(self.inside(")"), False, c))
                     continue
                 break
             if c == "(":
@@ -418,9 +434,9 @@ class Reader:
             return Shape("while", [test, body], self.redirects())
         if keyword == "for":
             if self.operator() == "(":
-                if not self.sum():
+                name, words = self.sum(), None
+                if name is None:
                     raise CannotRead("a `for` has no name")
-                name, words = None, None
             else:
                 word = self.word()
                 name, words = word.bare() if word else None, None
@@ -480,8 +496,9 @@ class Reader:
     def command(self):
         op = self.operator()
         if op == "(":
-            if self.at("((") and self.sum():
-                return Shape("group", [], self.redirects())
+            text = self.sum() if self.at("((") else None
+            if text is not None:
+                return Shape("sum", [], self.redirects(), text)
             self.take("(")
             return Shape("subshell", [self.inside(")")], self.redirects())
         keyword = self.peek()
@@ -543,7 +560,7 @@ class Reader:
             return None
         if name.endswith("+"):
             return plain, None
-        return plain, Word([Text(value, False)] + word.parts[1:], word.source)
+        return plain, Word(([Text(value, False)] if value else []) + word.parts[1:], word.source)
 
     def pipe(self):
         negated = False
