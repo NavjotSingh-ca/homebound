@@ -81,7 +81,7 @@ The proof covers the rule. The rest is tested, not proved:
 | Does the system really walk paths like that? | Compared with real Linux and macOS on tens of thousands of random paths through random links |
 | Does homebound read shell commands right? | Random commands are written, homebound is asked, and the ones it allows are really run in a sealed folder. Nothing outside the project may change. For 0.1.0: 205,000 commands, 81,029 of them allowed and run, none got out |
 
-That last test found more than a dozen holes while homebound was written, the last of them after 80,000 commands. So expect that a few rare ones are left. Run it yourself with `sudo python3 tests/fuzz_shell.py`.
+That last test found eleven holes while homebound was written, some only after tens of thousands of commands. All are fixed, but expect that a few rare ones are left. Run it yourself with `sudo python3 tests/fuzz_shell.py`.
 
 ## What it does not do
 

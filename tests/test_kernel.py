@@ -65,6 +65,8 @@ class KernelTest(unittest.TestCase):
                             try:
                                 mine = core.resolve(core.MAX_LINKS, core.read_link, last, place, core.pieces(text))
                             except core.Unclear:
+                                if last == core.STAY and text.endswith("/") and sys.platform == "darwin":
+                                    continue  # a Mac follows one link here, even in a loop; homebound says no
                                 self.fail("no answer for %r from %s, but the system opened it" % (text, start))
                             ends = [mine]
                             if last == core.STAY and text.endswith("/") and sys.platform == "darwin":
