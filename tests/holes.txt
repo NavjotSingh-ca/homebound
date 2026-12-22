@@ -219,3 +219,16 @@ find . -name '*.log' -exec tar -rf ../x.tar {} +
 bash -c "$(printf 'cd ..\nrm -rf other')"
 x=$(cat <<'Q'⏎cd ..⏎rm -rf other⏎Q⏎); bash -c "$x"
 find . -name '*.py' -exec sed -i s/a/b/ {} ../other/keep.txt \;
+seq 3 | xargs -I{} mkdir ../new{}
+find .. -maxdepth 1 -mindepth 1 -type d | xargs -I{} git -C {} clean -fdx
+sudo --login rm -rf x
+sudo VAR=x VAR2=y rm -rf ../other
+gtimeout -k 1 5 grm -rf ../other
+gnice -n 5 rm -rf ../other
+genv A=1 rm -rf ../other
+gxargs rm -rf <<< ../other
+/opt/homebrew/bin/grm -rf ../other
+xattr -rd com.apple.quarantine ../other
+xattr -r -d com.apple.quarantine ../other
+chflags -R nouchg ../other
+git submodule foreach --recursive 'cd ../../.. && rm -rf other'

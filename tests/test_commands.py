@@ -153,6 +153,11 @@ git reset --hard HEAD~1
 git archive -o out.tar HEAD
 cd "$(git rev-parse --show-toplevel)" && git pull
 cd $REPO && git commit -m x
+git -C "$REPO" commit -m x
+git -C "$REPO" worktree list
+git -C "$REPO" config user.name x
+git -C "$REPO" worktree add /tmp/wt
+GIT_DIR=.git git status; git -C . clean -fd
 gh pr create --title x --body y
 gh repo clone a/b src/b
 gzip src/a
@@ -452,6 +457,14 @@ echo 'rm -rf ../other' | bash
 echo rm -rf ../other | sh -s
 bash <<< 'rm -rf ../other'
 CDPATH=..; cd other && rm -rf keep.txt
+git -C "$REPO" worktree add ../wt
+git -C "$REPO" clone https://example.com/x.git @OTHER/x
+git -C "$REPO" reset --hard
+git --git-dir="$REPO/.git" clean -fdx
+curl --output="$OUT/x" https://example.com
+tar -xf a.tar --directory="$OUT"
+tar -xf a.tar -C"$OUT"
+cp --target-directory=$OUT src/a.py
 """
 
 

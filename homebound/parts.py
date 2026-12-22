@@ -1,4 +1,6 @@
-"""What effects.py and programs.py share: the arguments of a command, and the way to say no."""
+"""What the other files share: the arguments of a command, and the way to say no."""
+
+import re
 
 
 class Refuse(Exception):
@@ -56,12 +58,23 @@ class Mystery:
         self.source = source
 
 
+def unknown_option(arg, valued=()):
+    """`--output=$X` and `-o$X` are options too: the name and what is unknown. None for anything else."""
+    given = re.match(r"(--[\w-]+)=(.+)|(-\w)(.+)", arg.source, re.S) if isinstance(arg, Mystery) else None
+    if given and given[1]:
+        return given[1], Mystery(given[2])
+    return (given[3], Mystery(given[4])) if given and given[3] in valued else None
+
+
 def options(args, *valued):
     """Splits arguments into options and the rest. `valued` options take the next argument."""
     found, rest, args = [], [], list(args)
     while args:
         arg = args.pop(0)
-        if isinstance(arg, Mystery) or not arg.text.startswith("-") or arg.text == "-":
+        known = unknown_option(arg, valued)
+        if known:
+            found.append(known)
+        elif isinstance(arg, Mystery) or not arg.text.startswith("-") or arg.text == "-":
             rest.append(arg)
         elif arg.text == "--":
             return found, rest + args

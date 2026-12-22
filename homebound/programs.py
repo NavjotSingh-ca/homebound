@@ -7,7 +7,7 @@ the files that they change. What a program does beyond its arguments, homebound 
 import re
 
 from . import core
-from .parts import Field, Mystery, Refuse, fill, in_folder, options, options_first
+from .parts import Field, Mystery, Refuse, fill, in_folder, options, options_first, unknown_option
 from .values import HIDDEN
 from .wrappers import take_options
 
@@ -46,6 +46,8 @@ def git_at(target, here):
     """A path as git reads it after `-C here`."""
     if here is None or isinstance(target, Mystery) or target.text.startswith("/"):
         return target
+    if isinstance(here, Mystery):
+        return Mystery(here.source + "/" + target.text)
     return in_folder(here, target)
 
 
@@ -98,9 +100,10 @@ class Programs:
 
     def run_git(self, args, state):
         places, rest = [], list(args)
-        while rest and isinstance(rest[0], Field) and rest[0].text.startswith("-"):
-            option, _, value = rest.pop(0).text.partition("=")
-            value = Field(value) if value else None
+        while rest and (unknown_option(rest[0]) or isinstance(rest[0], Field) and rest[0].text.startswith("-")):
+            option, value = unknown_option(rest[0]) or rest[0].text.partition("=")[::2]
+            rest.pop(0)
+            value = Field(value) if value and isinstance(value, str) else value or None
             if value is None and option in ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env") and rest:
                 value = rest.pop(0)
             if option in ("-C", "--git-dir", "--work-tree"):
@@ -119,9 +122,9 @@ class Programs:
         if what in READS_WITHOUT:
             allowed, needed = READS_WITHOUT[what]
             writes = first not in allowed if allowed else has(found, *needed) or bool(plain_args) and what != "branch"
-        if any(isinstance(value, Mystery) for _, value in places) and what not in LOSES:
-            return
-        here = self.deeper([value for option, value in places if option == "-C"], state)
+        folders = [value for option, value in places if option == "-C"]
+        unknown = next((value for value in folders if isinstance(value, Mystery)), None)
+        here = unknown or self.deeper(folders, state)
         others = [git_at(value.part(0, len(re.sub(r"(?<=.)/?\.git/?$", "", value.text)) or None), here)
                   if isinstance(value, Field) and value.text.strip("/") != ".git" else value if isinstance(value, Mystery)
                   else git_at(Field("."), here) for option, value in places if option != "-C" and value]
@@ -151,9 +154,9 @@ class Programs:
     def git_in(self, here, state, what):
         """git may work in the project and below it, but not on another one."""
         here = here or Field(".")
+        if what not in LOSES and (isinstance(here, Mystery) or not here.text.startswith("/") and state.folders is None):
+            return  # as in `cd "$REPO" && git commit`
         self.known(here, "change with git")
-        if not here.text.startswith("/") and state.folders is None and what not in LOSES:
-            return
         for one in self.now(here, state):
             for place in self.spots(one, state):
                 self.policy.ask_within(place, "run `git %s` in" % what)
@@ -478,7 +481,7 @@ class Programs:
 
     # ── Programs that run another command ──
 
-    run_tmux = run_hyperfine = run_concurrently = run_nodemon = run_watchexec = quoted_commands
+    run_tmux = run_hyperfine = run_concurrently = run_nodemon = quoted_commands
 
     def run_su(self, args, state):
         found, rest = options(args, "-c", "-s", "-g", "-G", "-w", "--command", "--shell")
