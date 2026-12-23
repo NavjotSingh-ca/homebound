@@ -11,6 +11,14 @@
       "description": "Keeps Claude inside your project folder. The rule that decides is machine-checked."
     },
     {
+      "name": "said-ok",
+      "source": {
+        "source": "github",
+        "repo": "NavjotSingh-ca/said-ok"
+      },
+      "description": "After a command ended with 0: says when that command is known to say OK although the job was not done, and what to check."
+    },
+    {
       "name": "halfway",
       "source": {
         "source": "github",

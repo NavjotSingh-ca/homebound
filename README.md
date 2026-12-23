@@ -103,20 +103,21 @@ For code that you do not trust, use a real sandbox, such as the one built into C
 
 ## Works well with
 
-Three tools for AI agents, for three different moments. Each works alone.
+Four tools for AI agents, for four different moments. Each works alone.
 
 | Tool | When | What it does |
 | --- | --- | --- |
+| [Said OK](https://github.com/NavjotSingh-ca/said-ok) | after a command said OK | It knows which commands say OK when the job was not done, and what to check. |
 | [Halfway](https://github.com/NavjotSingh-ca/halfway) | after a command was killed | It says what is left behind, and which cleanup was tested. |
 | [Real Limits](https://github.com/NavjotSingh-ca/real-limits) | while you design or debug | It knows the sizes and times at which 112 programs really stop. |
 
 In Claude Code you get them from the same list:
 
 ```
+claude plugin install said-ok@homebound
 claude plugin install halfway@homebound
 claude plugin install real-limits@homebound
 ```
-
 
 ## Found a hole?
 
