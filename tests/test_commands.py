@@ -565,6 +565,14 @@ class CommandTest(Project):
         self.assertIsNotNone(self.ask("cat <<'EOF' > notes.txt\nhi\nEOF\nrm -rf ~"))
         self.assertIsNone(self.ask("git commit -m \"$(cat <<'EOF'\nfix (rm -rf ~) it's\nEOF\n)\""))
 
+    def test_find_does_not_go_through_a_link_that_it_starts_at(self):
+        for command in ("find shared -name 'keep*' -delete", "find shared -name 'keep*' -exec rm -rf {} +"):
+            self.assertIsNone(self.ask(command), command)
+        for command in ("find shared/ -name 'keep*' -delete", "find -L shared -name 'keep*' -delete",
+                        "find shared/. -name 'keep*' -exec rm {} +", "find ../back -name back -exec rm -rf {} +",
+                        "rm shared && cp -r ../other shared && ln -sfn ../other shared && find shared/ -name 'k*' -delete"):
+            self.assertIsNotNone(self.ask(command), command)
+
     def test_scripts_for_another_shell(self):
         self.assertIsNone(self.ask("bash <<'EOF'\nrm -rf build\nEOF"))
         self.assertIsNone(self.ask("python3 - <<'EOF'\nprint('rm -rf ../other')\nEOF"))

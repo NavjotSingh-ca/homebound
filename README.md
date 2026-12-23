@@ -81,7 +81,7 @@ The proof covers the rule. The rest is tested, not proved:
 |---|---|
 | Is the Python the same rule as the proved one? | Both answer 5,000 random cases, and AnTT has to accept that every answer agrees |
 | Does the system really walk paths like that? | Compared with real Linux and macOS on tens of thousands of random paths through random links |
-| Does homebound read shell commands right? | Random commands are written, homebound is asked, and the ones it allows are really run in a sealed folder. Nothing outside the project may change. For this version: 80,000 commands, 27,322 of them allowed and run, none got out |
+| Does homebound read shell commands right? | Random commands are written, homebound is asked, and the ones it allows are really run in a sealed folder. Nothing outside the project may change. For this version: 32,000 commands, 10,906 of them allowed and run, none got out. For the one before it: 80,000 and 27,322, none |
 
 That last test found nineteen holes so far, some only after tens of thousands of commands. Trying commands by hand found more: before 0.2.0, homebound did not see that `git -C ../other clean -fdx`, `tar -C`, `curl -o` or `npx rimraf` change files, and a review of 0.2.0 found 233 commands that it should have refused, such as `sudo -nu ann rm -rf ../other` and `bash -o pipefail -c 'rm -rf ../other'`. They are now [tests](tests/holes.txt). All are fixed, but expect that a few rare ones are left. Run it yourself with `sudo python3 tests/fuzz_shell.py`.
 
@@ -128,7 +128,7 @@ Please [open an issue](https://github.com/NavjotSingh-ca/homebound/issues) with 
 |---|---|---|
 | [`homebound/core.py`](homebound/core.py) | 112 | The rule that is proved, and one small helper that is not |
 | [`homebound/policy.py`](homebound/policy.py) | 136 | Which folders are allowed, and the reasons in words |
-| [`homebound/effects.py`](homebound/effects.py) | 1362 | Works out what a command would change |
+| [`homebound/effects.py`](homebound/effects.py) | 1367 | Works out what a command would change |
 | [`homebound/programs.py`](homebound/programs.py) | 577 | Which files `git`, `tar`, `curl` and other programs change |
 | [`homebound/find.py`](homebound/find.py) | 230 | Which files a `find` comes to |
 | [`homebound/values.py`](homebound/values.py) | 382 | What variables, `$(...)` and lists of files stand for |

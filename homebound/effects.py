@@ -977,6 +977,12 @@ class Shell(Programs, Values):
         `trees` says that the action also takes what is below a folder, and `through` that it follows a link.
         """
         for top in self.spots(start, state, core.STAY):
+            root = file_at(start.text, top, top)
+            if root.kind == "l" and not any(core.under(gone, top) for gone in self.removed | self.made):
+                # Without -L, find does not go through a link that it starts at. /tmp is one on a Mac.
+                tests.look(root)
+                if action not in root.reached:
+                    continue
             if verb in DESTROYS and not tests.narrow():
                 self.policy.ask(top, verb)
             self.policy.ask_within(top, verb)
@@ -987,7 +993,6 @@ class Shell(Programs, Values):
                     self.policy.ask(top, verb)
                 if core.under(folded(top), folded(guarded)) and os.path.lexists(show(guarded)):
                     self.guard(start.text, top, guarded, tests, action, verb, trees)
-            root = file_at(start.text, top, top)
             tests.look(root)
             if action in root.reached and (trees or verb == "delete" and start.text not in (".", "./")):
                 self.policy.ask(top, verb)
