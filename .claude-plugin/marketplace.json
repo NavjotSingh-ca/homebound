@@ -1,12 +1,30 @@
 {
   "name": "homebound",
-  "owner": { "name": "Navjot Singh" },
+  "owner": {
+    "name": "Navjot Singh"
+  },
   "description": "Keeps Claude inside your project folder.",
   "plugins": [
     {
       "name": "homebound",
       "source": "./",
       "description": "Keeps Claude inside your project folder. The rule that decides is machine-checked."
+    },
+    {
+      "name": "halfway",
+      "source": {
+        "source": "github",
+        "repo": "NavjotSingh-ca/halfway"
+      },
+      "description": "When a command is killed or times out: what it leaves behind, and the cleanup that was tested."
+    },
+    {
+      "name": "real-limits",
+      "source": {
+        "source": "github",
+        "repo": "NavjotSingh-ca/real-limits"
+      },
+      "description": "Before you build: the default limits software really has, and what breaks first in a stack."
     }
   ]
 }

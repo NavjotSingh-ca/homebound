@@ -81,7 +81,7 @@ The proof covers the rule. The rest is tested, not proved:
 |---|---|
 | Is the Python the same rule as the proved one? | Both answer 5,000 random cases, and AnTT has to accept that every answer agrees |
 | Does the system really walk paths like that? | Compared with real Linux and macOS on tens of thousands of random paths through random links |
-| Does homebound read shell commands right? | Random commands are written, homebound is asked, and the ones it allows are really run in a sealed folder. Nothing outside the project may change. For this version: 40,000 commands, 13,645 of them allowed and run, none got out |
+| Does homebound read shell commands right? | Random commands are written, homebound is asked, and the ones it allows are really run in a sealed folder. Nothing outside the project may change. For this version: 80,000 commands, 27,322 of them allowed and run, none got out |
 
 That last test found nineteen holes so far, some only after tens of thousands of commands. Trying commands by hand found more: before 0.2.0, homebound did not see that `git -C ../other clean -fdx`, `tar -C`, `curl -o` or `npx rimraf` change files, and a review of 0.2.0 found 233 commands that it should have refused, such as `sudo -nu ann rm -rf ../other` and `bash -o pipefail -c 'rm -rf ../other'`. They are now [tests](tests/holes.txt). All are fixed, but expect that a few rare ones are left. Run it yourself with `sudo python3 tests/fuzz_shell.py`.
 
@@ -100,6 +100,23 @@ homebound is for accidents. It does not stop an agent, or anyone, who is trying 
 - **It is new.** Rattle and AnTT are a research preview that has not been audited, and nor has homebound.
 
 For code that you do not trust, use a real sandbox, such as the one built into Claude Code. The two work well together. For blocking risky commands of other kinds, such as force pushes or dropped databases, see [destructive_command_guard](https://github.com/Dicklesworthstone/destructive_command_guard) and [cc-safety-net](https://github.com/kenryu42/cc-safety-net).
+
+## Works well with
+
+Three tools for AI agents, for three different moments. Each works alone.
+
+| Tool | When | What it does |
+| --- | --- | --- |
+| [Halfway](https://github.com/NavjotSingh-ca/halfway) | after a command was killed | It says what is left behind, and which cleanup was tested. |
+| [Real Limits](https://github.com/NavjotSingh-ca/real-limits) | while you design or debug | It knows the sizes and times at which 112 programs really stop. |
+
+In Claude Code you get them from the same list:
+
+```
+claude plugin install halfway@homebound
+claude plugin install real-limits@homebound
+```
+
 
 ## Found a hole?
 
