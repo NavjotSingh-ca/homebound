@@ -549,6 +549,15 @@ class CommandTest(Project):
             with self.subTest(command=command):
                 self.assertIsNotNone(self.ask(command))
 
+    def test_a_link_in_the_middle_of_a_chain(self):
+        # `around` leads to `middle`, outside, which leads back in. Told to `rm around/`, a Mac may stop at `middle`.
+        # The slash at the end of the link's own text used to hide that. A random folder on a Mac found it.
+        os.symlink("../middle/", self.app + "/around")
+        os.symlink("app/build", self.base + "/middle")
+        for command in ("rm around/", "rm -rf around/", "mv around/ x"):
+            with self.subTest(command=command):
+                self.assertIsNotNone(self.ask(command))
+
     def test_reasons_help(self):
         self.assertIn("outside the project folder", self.ask("rm -rf ../other"))
         self.assertIn(self.base + "/other", self.ask("rm -rf shared/"))

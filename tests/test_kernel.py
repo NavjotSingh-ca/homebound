@@ -13,6 +13,7 @@ import unittest
 from homebound import core
 
 ROUNDS = int(os.environ.get("HOMEBOUND_ROUNDS", "150"))
+SEED = int(os.environ.get("HOMEBOUND_SEED", "20261221"))
 NAMES = ["a", "b", "c", "d"]
 
 
@@ -43,7 +44,7 @@ def build(rng, top):
 
 class KernelTest(unittest.TestCase):
     def test_same_place_as_the_system(self):
-        rng = random.Random(20261221)
+        rng = random.Random(SEED)
         compared = followed = 0
         with tempfile.TemporaryDirectory() as base:
             base = os.path.realpath(base)
@@ -74,7 +75,7 @@ class KernelTest(unittest.TestCase):
                                     core.MAX_LINKS, core.read_link, last, place, core.pieces(text.rstrip("/"))))
                             found = [os.lstat("/" + "/".join(end)) for end in ends if os.path.lexists("/" + "/".join(end))]
                             self.assertIn((real.st_dev, real.st_ino), [(f.st_dev, f.st_ino) for f in found],
-                                          (start, text, last, ends))
+                                          (SEED, start, text, last, ends))
                             compared += 1
                             followed += os.path.normpath(os.path.join(start, text)) != "/" + "/".join(mine)
             finally:

@@ -100,13 +100,17 @@ def allowed(links, disk, folders, guarded, last, place, path):
 
 
 def links_behind(place):
-    """If a link at `place` leads to another link, and so on, the places of those."""
+    """If a link at `place` leads to another link, and so on, the places of all of those.
+
+    A link's own text may end with a slash. A Mac can still stop at the link that such a text names,
+    so the slash is left out here and no link of the chain is skipped.
+    """
     found = []
     while len(found) < MAX_LINKS:
         target = read_link(place)
         if target is None:
             break
-        place = resolve(MAX_LINKS, read_link, STAY, () if target.startswith("/") else place[:-1], pieces(target))
+        place = resolve(MAX_LINKS, read_link, STAY, () if target.startswith("/") else place[:-1], pieces(target.rstrip("/")))
         if read_link(place) is not None:
             found.append(place)
     return found

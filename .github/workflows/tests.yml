@@ -22,6 +22,11 @@ jobs:
       - run: python -m unittest -v
         env:
           HOMEBOUND_ROUNDS: 1000
+      # The same comparison again, with folders that no earlier run has seen
+      - run: python -m unittest -v tests.test_kernel
+        env:
+          HOMEBOUND_ROUNDS: 2000
+          HOMEBOUND_SEED: ${{ github.run_id }}
   random-commands:
     runs-on: ubuntu-latest
     steps:
