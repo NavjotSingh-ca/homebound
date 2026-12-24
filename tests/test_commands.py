@@ -320,6 +320,7 @@ trap 'rm -rf ../other' EXIT
 trap 'rm -rf other' EXIT; cd .. && exit
 rm -rf {build,../other}
 rm -rf {1..3}/../../other
+rm -rf {a},../../other,}
 ln -s / rootlink && rm -rf rootlink/etc
 ln -s ../other new && rm -rf new/
 mv shared moved && rm -rf moved/

@@ -120,6 +120,9 @@ def braces(field):
         elif steps:
             made = [field.part(0, opening) + step + field.part(closing + 1) for step in steps]
         else:
+            after = "".join(text[i] for i in marks if i > closing)
+            if after.count("}") > after.count("{"):  # bash takes `{a},b}` for a} and b
+                raise CannotRead("a brace is closed twice")
             made = [Field(text, field.active - {opening, closing}, field.without)]
         todo += reversed(made)
     return found
