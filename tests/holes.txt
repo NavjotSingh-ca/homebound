@@ -1017,3 +1017,63 @@ docker run -v "c:/x" -v ../other:/y img
 docker run -vv ../other:/x img
 docker run -d -p 80:80 -e A=b -v ../other:/x --name z img sh -c 'ls'
 docker service create --mount type=bind,src=/,dst=/x img
+cd ../other && black .
+cd ../other && npx prettier --write .
+cd ../other && eslint --fix .
+cd ../other && gofmt -w .
+cd ../other && gcc a.c -o a
+cd ../other && ffmpeg -i a b.mp4
+cd ../other && python3 -c "open('a','w')"
+cd ../other && docker run -v .:/x img
+cd ../other && docker run -v $PWD:/x img
+cd ../other && docker run -v $(pwd):/x img
+cd ../other && pip install -t . x
+cd ../other && python3 -m venv .venv
+cd ../other && npx create-next-app x
+cd ../other && go build -o x
+cd ../other && cmake -B build
+cd ../other && openssl genrsa -out k
+cd ../other && ssh-keygen -f k
+cd ../other && terraform apply
+cd ../other && terraform init
+cd ../other && bundle
+cd ../other && composer install
+cd ../other && gradle build
+cd ../other && mvn package
+cd ../other && dotnet build
+cd ../other && swift build
+cd ../other && flutter build
+cd ../other && poetry add x
+cd ../other && uv sync
+cd ../other && pipenv install
+cd ../other && deno install
+cd ../other && bun install
+cd ../other && rake db:drop
+cd ../other && just clean
+cd ../other && task clean
+cd ../other && ant clean
+cd ../other && ninja
+cd ../other && sbt clean
+cd ../other && mix deps.clean --all
+cd ../other && pre-commit install
+cd ../other && npx husky init
+cd ../other && npx prisma migrate reset
+cd ../other && rails db:drop
+cd ../other && ./gradlew clean
+cd ../other && tox
+cd ../other && nox
+cd ../other && scons -c
+cd ../other && waf clean
+cd ../other && bazel clean
+cd ../other && buck clean
+cd ../other && yarn
+cd ../other && pnpm i
+cd ../other && npm start
+cd ../other && npx vite build
+cd ../other && npx webpack
+cd ../other && npx rollup -c
+cd ../other && npx parcel build x
+cd ../other && npx gulp clean
+cd ../other && npx grunt clean
+cd ../other && npx lerna clean
+cd ../other && npx nx reset

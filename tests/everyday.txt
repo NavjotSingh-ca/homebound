@@ -2594,3 +2594,11 @@ f() { local d=${1:-build}; rm -rf "$d"; mkdir "$d"; }; f; f src/x
 f() { local d=${1:-build}; rm -rf "$d"; mkdir "$d"; }; f src/x
 in_dir() { (cd "$1" && shift && "$@"); }; in_dir src rm -rf x
 xargs rm -rf <<< build
+cd ../other && tox -l
+cd ../other && bazel query //...
+cd ../other && pre-commit --version
+cd ../other && rails routes
+cd ../other && npx webpack --version
+npx webpack && npx gulp build
+pre-commit install && pre-commit run -a
+tox -e py312

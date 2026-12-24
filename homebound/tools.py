@@ -46,6 +46,12 @@ WORKERS = {
     "stack": ("", "none ls path query"), "cabal": ("", "none list info"), "sbt": ("", "none about"), "zig": ("", "only build"),
     "next": ("", "only build"), "vite": ("", "only build"), "astro": ("", "only build"), "nuxt": ("", "only build generate"),
     "tsc": ("-p --project -b --build", "--noEmit --showConfig --listFilesOnly -v -h"), "cmake": ("-B --build --install", ""),
+    "webpack": ("--context", "-v -h"), "rollup": ("", "-v -h"), "parcel": ("", "only build"), "gulp": ("--cwd", "-T --tasks"),
+    "grunt": ("--base", "-h"), "scons": ("-C --directory", "-n -h"), "waf": ("-t --top", "-h"),
+    "bazel": ("", "none query cquery aquery info version help"), "buck2": ("", "none query cquery targets audit help"),
+    "tox": ("--root", "-l"), "nox": ("", "-l"), "pre-commit": ("", "only install run autoupdate uninstall"),
+    "husky": ("", "only init install"), "prisma": ("", "only migrate generate"),
+    "rails": ("", "only db:drop db:reset db:migrate db:rollback db:seed db:setup db:create generate g destroy d"),
     "dotnet": ("", "only build clean restore publish pack add remove format"),
     "hg": ("-R --repository --cwd", "none status st log diff cat annotate blame heads branches tags id identify summary paths "
                                    "files manifest root help incoming outgoing"),
@@ -54,7 +60,7 @@ WORKERS = {
 GOES = {"terraform", "go", "hugo"}  # to these, all other paths start from that folder
 SAME = {"gmake": "make", "mvnw": "mvn", "gradlew": "gradle", "tofu": "terraform", "pip3": "pip", "g++": "gcc", "c++": "gcc",
         "cc": "gcc", "clang": "gcc", "clang++": "gcc", "youtube-dl": "yt-dlp", "mamba": "conda", "micromamba": "conda",
-        "python3": "python", "pypy": "python", "nodejs": "node", "mariadb-dump": "mysqldump", "xelatex": "pdflatex",
+        "python3": "python", "pypy": "python", "nodejs": "node", "mariadb-dump": "mysqldump", "xelatex": "pdflatex", "buck": "buck2", "bazelisk": "bazel",
         "lualatex": "pdflatex", "latexmk": "pdflatex", "goimports": "gofmt", "gofumpt": "gofmt", "shfmt": "gofmt",
         "podman": "docker", "nerdctl": "docker", "finch": "docker", "docker-compose": "docker", "oc": "kubectl",
         "apptainer": "singularity", "tsx": "node", "ts-node": "node", "c8": "nyc", "magick": "convert", "unix2dos": "dos2unix", "tiged": "degit"}
@@ -164,7 +170,7 @@ def spelled(match, number=0):
 
 def tool_name(name):
     """`python3.12`, `clang-format-15` and `x86_64-linux-gnu-gcc` without their versions."""
-    if name in EDITS or name in OUTPUTS or name == "sqlite3":
+    if name in EDITS or name in OUTPUTS or name in ("sqlite3", "buck2"):
         return SAME.get(name, name)
     name = re.sub(r"^.+-(?=(?:gcc|g\+\+|ld|as|strip|objcopy)$)", "", re.sub(r"(?<=[a-z+])-?\d+(?:\.\d+)*$", "", name))
     return SAME.get(name, name)
