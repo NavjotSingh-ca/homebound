@@ -9,8 +9,9 @@ import os
 import re
 
 from .find import File, Tests
+from . import core
 from .parts import NUMBER, Field, Mystery, Refuse, options, pattern
-from .syntax import CannotRead, Pipe, Simple, Sub, Unknown
+from .syntax import Array, CannotRead, Pipe, Simple, Sub, Unknown
 
 NUMBERS = {"RANDOM", "SECONDS", "EPOCHSECONDS", "UID", "EUID", "PPID", "BASHPID"}
 FILTERS = {"sort", "uniq", "head", "tail", "cat", "tac", "shuf", "tee", "grep", "egrep", "fgrep"}  # print some of what they read
@@ -60,6 +61,46 @@ def cut(field, op, piece):
     return None
 
 
+CASES = {"^^": str.upper, ",,": str.lower, "^": lambda text: text[:1].upper() + text[1:],
+         ",": lambda text: text[:1].lower() + text[1:]}
+
+
+def renamed(field, change, ends):
+    """What a field may become if its letters are changed by `change`, as a list, or None if homebound cannot tell.
+
+    A glob stays one name. `ends` gives the patterns that a changed name may have, from what is known of its end.
+    """
+    if not field.has_glob():
+        return [Field(change(field.text), (), field.without)]
+    glob = min(i for i in field.active if field.text[i] in "*?[")
+    begin = field.text.rfind("/", 0, glob) + 1
+    lead, rest = change(field.text[:begin]), field.text[begin:]
+    names = ends(re.search(r"[^]*?[/]*$", rest)[0])
+    if names is None or lead.count("/") != field.text.count("/", 0, begin) or set(lead) & set("*?[") or (
+            "/" in rest and not rest.startswith("**/")):
+        return None
+    deep = "**/" if "/" in rest or rest == "**" else ""
+    return [pattern(lead + deep + name, field.without or ()) for name in names]
+
+
+def recased(field, change):
+    return renamed(field, change, lambda end: ["*" + change(end), "*" + end])
+
+
+def swapped(field, old, new, every):
+    """${x/old/new}, or ${x//old/new} if `every`, for plain texts."""
+    def ends(end):
+        touching = any(old.endswith(end[:n]) or old.startswith(end[-n:]) for n in range(1, len(end) + 1))
+        if set(new) - {"."}:  # a changed name holds this, and any other is as it was
+            return ["*" + end, "*" + new + "*" + ("" if touching or old in end else end)]
+        # Without that, what is left must not be empty, `.` or `..`.
+        return ["*" + end] if set(end) - {"."} and not touching and old not in end else None
+
+    if field.has_glob() and "/" in old + new or not old:
+        return None
+    return renamed(field, lambda text: text.replace(old, new, -1 if every else 1), ends)
+
+
 class Values:
     def value(self, name, state):
         if name in state.values:
@@ -76,13 +117,23 @@ class Values:
     def part_value(self, part, state):
         """The Fields that $x, ${x%.js}, $(...) or $$ may stand for, or None."""
         if isinstance(part, Unknown):
-            return frozenset([NUMBER]) if part.source in ("$$", "$!", "$?", "$#") or part.source.startswith("$((") else None
+            return frozenset([NUMBER]) if part.source in ("$$", "$!", "$?", "$#") or part.source.startswith(
+                ("$((", "${#")) else None
+        if isinstance(part, Array):
+            return None
         if isinstance(part, Sub):
             found = [Field("/dev/fd/63")] if part.sign == ">" else None if part.sign else self.output(part.script, state, "text" if part.quoted else "words")
             return None if found is None or not part.quoted and len(found) != 1 else frozenset(found)
         found = self.value(part.name, state)
+        if part.name.endswith("[@]"):  # one of them; zsh counts from 1, so any
+            return found and part.op and frozenset(f.one_at_a_time() if f.has_glob() else f for all_of_it in found for f in all_of_it)
         if part.op is None:
             return found
+        if part.op in CASES or part.op in ("/", "//"):
+            if found is None:
+                return None
+            found = [recased(f, CASES[part.op]) if part.op in CASES else swapped(f, *part.word, part.op == "//") for f in found]
+            return None if None in found else frozenset(field for fields in found for field in fields)
         if part.op in ("?", ":?"):  # the shell stops here if there is no value
             return None if found is None else frozenset(f for f in found if f.text) or None
         words = self.expand(part.word, state)
@@ -105,11 +156,18 @@ class Values:
         """The words that $(...) prints, or None if homebound does not know. See `listing`."""
         if len(script.items) != 1:
             return None
+        if isinstance(script.items[0][1], Pipe):
+            found = self.rewritten(script.items[0][1].stages, state)
+            if found:
+                return found
         node = self.last_of(script.items[0][1])
         if not isinstance(node, Simple) or not node.words or node.sets or any(
                 redirect.op in (">", ">>") and redirect.target.bare() != "/dev/null" for redirect in node.redirects):
             return None
         name, ways = node.words[0].bare(), [self.expand(word, state) for word in node.words[1:]]
+        form = ways[0][0][0] if name == "printf" and ways and len(ways[0]) == 1 and len(ways[0][0]) == 1 else None
+        if isinstance(form, Field) and re.fullmatch(r"[^%\\*?\[]*(%0?\d*d[^%\\*?\[]*)+", form.text):
+            return [pattern(re.sub(r"%0?\d*d", NUMBER.text, form.text))]
         if any(isinstance(arg, Mystery) for choices in ways for way in choices for arg in way):
             return None
         if name in ("basename", "dirname") and len(ways) < 3 and all(len(choices) < 17 for choices in ways):
@@ -133,6 +191,8 @@ class Values:
             return [pattern("*")]
         if name == "nproc":
             return [NUMBER]
+        if name == "realpath" and len(texts) == 1 or name == "readlink" and len(texts) == 2 and texts[0] == "-f":
+            return self.real(args[-1], state)
         if name == "git" and texts[:1] == ["rev-parse"]:
             if texts[1:] == ["--show-toplevel"] and state.folders and len(state.folders) == 1:
                 folder = next(iter(state.folders))
@@ -144,6 +204,49 @@ class Values:
                 return [pattern("[0-9a-f]*")]
             return None
         return self.listing(node, state, shape)
+
+    def real(self, arg, state):
+        """What `realpath` prints for something that is there. For anything else it may print nothing."""
+        if arg.has_glob() or arg.text.startswith("-") or not state.folders:
+            return None
+        found = []
+        for folder in state.folders:
+            try:
+                place = self.place(arg.text, folder, state, core.FOLLOW)
+            except core.Unclear:
+                return None
+            if not os.path.exists("/" + "/".join(place)) or any(core.under(gone, place) for gone in self.removed):
+                return None
+            found.append(Field("/" + "/".join(place)))
+        return found
+
+    def rewritten(self, stages, state):
+        """What $(echo "$x" | tr A-Z a-z) and $(echo "$x" | sed 's/ /_/g') print, or None."""
+        if len(stages) != 2 or not all(isinstance(stage, Simple) and stage.words and not stage.redirects for stage in stages):
+            return None
+        given, tool = ([word for way in stage.words for word in [self.expand(way, state)]] for stage in stages)
+        if any(len(ways) != 1 or len(ways[0]) != 1 or isinstance(ways[0][0], Mystery) for ways in tool) or any(
+                len(way) != 1 or isinstance(way[0], Mystery) for ways in given for way in ways):
+            return None
+        texts = [ways[0][0].text for ways in tool]
+        if [way[0].text for way in given[0]] != ["echo"] or len(given) != 2:
+            return None
+        cases = {("A-Z", "a-z"): str.lower, ("[:upper:]", "[:lower:]"): str.lower,
+                 ("a-z", "A-Z"): str.upper, ("[:lower:]", "[:upper:]"): str.upper}
+        sets = r"(\[:(upper|lower|space):\]|[A-Za-z0-9_-]| (?!-))+"
+        swap = re.fullmatch(r"s([/|,#])([\w -]+)\1([\w -]*)\1(g?)", texts[1]) if len(texts) == 2 and texts[0] == "sed" else None
+        found = []
+        for way in given[1]:
+            if swap:
+                found.append(swapped(way[0], swap[2], swap[3], bool(swap[4])))
+            elif texts[0] == "tr" and tuple(texts[1:]) in cases:
+                found.append(recased(way[0], cases[tuple(texts[1:])]))
+            elif texts[0] == "tr" and len(texts) == 3 and "/" not in way[0].text and all(
+                    re.fullmatch(sets, text) and text[0] != "-" and "--" not in text for text in texts[1:]):
+                found.append([pattern("*")])
+            else:
+                return None
+        return None if None in found else [field for fields in found for field in fields]
 
     @staticmethod
     def piece_of_path(name, args):

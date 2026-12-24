@@ -182,7 +182,7 @@ npx husky init
 npx --yes degit x/y my-app
 npx cross-env NODE_ENV=production webpack
 npx concurrently "npm:dev:*"
-npx vite build --outDir ../../dist
+cd packages/web && npx vite build --outDir ../../dist
 pnpm install --frozen-lockfile
 pnpm add -D eslint
 pnpm -r build
@@ -414,7 +414,7 @@ RUST_BACKTRACE=1 cargo test foo
 RUSTFLAGS="-C target-cpu=native" cargo build --release
 rustup target add wasm32-unknown-unknown
 rustc -O x.rs -o /tmp/x && /tmp/x
-wasm-pack build --target web --out-dir ../web/pkg
+cd packages/x && wasm-pack build --target web --out-dir ../web/pkg
 go build ./...
 go build -o bin/app ./cmd/app
 go build -o /tmp/app . && /tmp/app
@@ -1215,7 +1215,7 @@ git stash -u && git checkout main && git pull && git checkout - && git stash pop
 cd /tmp/y && git checkout v1 && make && cp bin/y @APP/bin/
 cd /tmp && curl -O https://x/y.tgz && tar xf y.tgz && mv y @APP/vendor/
 cd ../other && grep -r x . && cat keep.txt
-cd ../other && npm run build && cp -r dist/* @APP/public/
+cd ../other && npm ls && cp -r dist/* @APP/public/
 cd ../other && git log -3; cd ../app && rm -rf dist
 cd ../other && git branch
 cd ../other && git branch --show-current && git fetch

@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import signal
 import sys
 
 from . import __version__, core
@@ -11,6 +12,11 @@ from .policy import Policy
 
 FILE_TOOLS = {"Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path"}
 SHELL_TOOLS = ("Bash", "Monitor")
+PATIENCE = 10  # seconds for one call. After the 20 in hooks.json, an older Claude Code would let the call go on.
+
+
+class TooLong(BaseException):
+    """Not an Exception, so that nothing on the way takes it for a fault of its own."""
 
 
 def project_of(folder):
@@ -27,12 +33,16 @@ def project_of(folder):
 def judge(event, environment):
     """The reason to refuse a tool call, or None."""
     tool, given = event.get("tool_name"), event.get("tool_input") or {}
+    if not isinstance(tool, str) or not isinstance(given, dict):
+        return "homebound cannot read this call, so the answer is no."
     if tool not in FILE_TOOLS and tool not in SHELL_TOOLS:
         return None
     if os.name == "nt":
         return "homebound does not work on Windows yet, only inside WSL. Remove it to go on."
     try:
         folder = event.get("cwd") or os.getcwd()
+        if not isinstance(folder, str) or not folder.startswith("/"):
+            return "homebound cannot tell which folder this call is in, so the answer is no."
         project = environment.get("CLAUDE_PROJECT_DIR") or project_of(folder)
         if tool in FILE_TOOLS:
             # Claude Code keeps its plans and its memory in these two folders, and writes them with its file tools.
@@ -41,17 +51,32 @@ def judge(event, environment):
             text = given.get(FILE_TOOLS[tool])
             if not isinstance(text, str):
                 return "homebound found no file name in this call."
-            Shell(policy, folder).check_path(text, "write to")
+            # Claude Code gives full paths. Should it ever leave this to the tool, `~` still means the home folder.
+            for path in {text, home + text.strip()[1:] if text.strip() == "~" or text.strip().startswith("~/") else text}:
+                Shell(policy, folder).check_path(path, "write to")
         elif isinstance(given.get("command"), str):
             Shell(Policy(project, environment), folder).check(given["command"])
+        elif given.get("command") is not None:
+            return "homebound cannot read this call, so the answer is no."
     except Refuse as reason:
         return "homebound said no. " + str(reason)
     return None
 
 
+def too_long(*_):
+    raise TooLong
+
+
 def hook():
+    if hasattr(signal, "setitimer"):
+        signal.signal(signal.SIGALRM, too_long)
+        signal.setitimer(signal.ITIMER_REAL, PATIENCE)
     try:
         reason = judge(json.load(sys.stdin), os.environ)
+        if hasattr(signal, "setitimer"):
+            signal.setitimer(signal.ITIMER_REAL, 0)
+    except TooLong:
+        reason = "homebound could not work out this command in %d seconds, so the answer is no. Split it up." % PATIENCE
     except Exception as error:  # a fault of homebound's own must not open the gate
         reason = "homebound failed while checking this call (%s: %s), so the answer is no." % (
             type(error).__name__, error)

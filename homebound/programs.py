@@ -108,12 +108,19 @@ class Programs:
                 value = rest.pop(0)
             if option in ("-C", "--git-dir", "--work-tree"):
                 places.append((option, value))
+            if option == "-c" and isinstance(value, Field):
+                places += self.git_setting(*value.text.partition("=")[::2])
         for name, option in (("GIT_DIR", "--git-dir"), ("GIT_WORK_TREE", "--work-tree")):
             if name in state.values:
                 places += [(option, value) for value in state.values[name] or [Mystery("$" + name)]]
         if not rest or isinstance(rest[0], Mystery):
             return
         what, rest = rest[0].text, rest[1:]
+        if what in self.git_aliases:
+            self.command_text(self.git_aliases[what], state)
+        if what == "difftool":
+            for body in values(options(rest, "-x", "--extcmd")[0], "-x", "--extcmd"):
+                self.command_text(body, state)
         found, plain_args = options(rest, "-m", "-F", "--sort", "--format", "--contains", "-o", "--output", "--prefix",
                                     "--output-directory", "-x", "--exec", "--directory")
         texts = [plain(arg) for arg in rest]
@@ -140,6 +147,10 @@ class Programs:
                    "checkout-index": self.git_output}.get(what)
         if handler is not None:
             handler(rest, state, here)
+        if what == "apply" and "--unsafe-paths" in texts:
+            raise Refuse("With --unsafe-paths the patch itself says where it writes, which homebound cannot see.")
+        for target in values(options(rest, "--export-marks")[0], "--export-marks") if what == "fast-export" else ():
+            self.saves(git_at(target, here), state)
         if not writes or "--dry-run" in texts or what in ("clean", "mv", "rm", "add") and any(
                 re.fullmatch(r"-[a-zA-Z]*n[a-zA-Z]*", text or "") for text in texts):
             return
@@ -151,6 +162,13 @@ class Programs:
             self.gits.update(place + (".git",) for place in self.spots(here or Field("."), state) if state.folders)
         for spot in others or [here]:
             self.git_in(spot, state, what)
+
+    def git_setting(self, name, value):
+        """`git -c NAME=VALUE`. Notes an alias that runs a command, and gives the work tree that this sets."""
+        name = name.lower()
+        if name.startswith("alias.") and value.startswith("!"):
+            self.git_aliases[name[6:]] = Field(value[1:])
+        return [("--work-tree", Field(value))] if name == "core.worktree" else []
 
     def git_in(self, here, state, what):
         """git may work in the project and below it, but not on another one."""
@@ -199,6 +217,8 @@ class Programs:
         if writes and has(found, "--global", "--system"):
             raise Refuse("This would change the git settings of the user or of the whole computer. Leave out --global "
                          "to change them for this project only.")
+        name, value = [plain(arg) or "" for arg in (rest[1:] if plain(rest[0] if rest else None) == "set" else rest)[:2] + [None, None]][:2]
+        self.git_setting(name, value)
         for file in values(found, "-f", "--file") if writes else ():
             self.change(git_at(file, here), state, core.FOLLOW, "write to")
         if writes and not has(found, "-f", "--file"):
@@ -230,7 +250,7 @@ class Programs:
         valued = ("-f", "-C", "-T", "-X", "-b", "-I", "-H", "-K", "-N", "-V", "-g", "-L", "-F", "--file", "--directory",
                   "--exclude", "--files-from", "--exclude-from", "--transform", "--strip-components", "--format",
                   "--use-compress-program", "--mode", "--owner", "--group", "--mtime", "-s", "--listed-incremental",
-                  "--warning", "--checkpoint-action")
+                  "--warning", "--checkpoint-action", "--to-command", "--info-script")
         args = list(args)
         if args and plain(args[0]) and re.fullmatch(r"[A-Za-z]+", args[0].text):  # `tar xzf a.tgz`
             letters, args, first = args[0].text, args[1:], []
@@ -240,6 +260,11 @@ class Programs:
                     first.append(args.pop(0))
             args = first + args
         found, rest = options(args, *valued)
+        for body in values(found, "--to-command", "-I", "-F", "--use-compress-program", "--info-script"):
+            self.command_text(body, state)
+        for body in values(found, "--checkpoint-action"):
+            if plain(body) and body.text.startswith("exec="):
+                self.command_text(Field(body.text[5:]), state)
         if has(found, *QUIET["tar"]):
             return
         places = values(found, "-C", "--directory")
@@ -377,6 +402,7 @@ class Programs:
             found = re.match(r"-(?![-MmiFIrCx])[0-9acdlnpstTuUvwWX]*(i.*)?[eE](.*)", option)
             if found:
                 code = True
+                self.source_code([Field(found[2])] if found[2] and not found[1] else rest[:1], state)
                 rest = rest if found[2] and not found[1] else rest[1:]
             elif option in ("-I", "-r"):
                 rest = rest[1:]
@@ -392,11 +418,13 @@ class Programs:
 
     def run_awk(self, args, state):
         found, rest = options(args, "-i", "-f", "-v", "-F", "--include", "--file", "--assign", "--field-separator")
+        if rest and not has(found, "-f", "--file"):
+            self.awk_script(rest[0], state)
         if any(plain(value) == "inplace" for value in values(found, "-i", "--include")):
             for target in rest if has(found, "-f", "--file") else rest[1:]:
                 self.change(target, state, core.STAY, "edit")
 
-    run_gawk = run_awk
+    run_gawk = run_mawk = run_nawk = run_awk
 
     def run_sort(self, args, state):
         for target in values(options(args, "-k", "-t", "-S", "-T", "-o", "--output", "--key")[0], "-o", "--output"):

@@ -124,8 +124,21 @@ def fill(arg, slot, field):
     return found + pieces[-1]
 
 
+class Known(dict):
+    """Variable -> the Fields it may hold, or None if unknown. `NAME[@]` holds a whole array, as a tuple of Fields.
+
+    A new value for NAME makes the array of that name unknown, until it is set as well.
+    """
+
+    def __setitem__(self, name, value):
+        super().__setitem__(name, value)
+        if name + "[@]" in self:
+            super().__setitem__(name + "[@]", None)
+
+
 def with_arguments(state, given):
-    """Sets $0, $1 and so on. Those that are not given are unknown."""
+    """Sets $0, $1, "$@" and so on. Those that are not given are unknown."""
+    state.values["@[@]"] = frozenset([tuple(given[1:])]) if given and all(isinstance(arg, Field) for arg in given[1:]) else None
     for place in range(10):
         known = place < len(given) and isinstance(given[place], Field)
         state.values[str(place)] = frozenset([given[place].one_at_a_time() if given[place].has_glob() else given[place]]

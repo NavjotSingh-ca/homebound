@@ -6,6 +6,9 @@ import shlex
 from .parts import Field, Mystery, Refuse
 
 WRAPPERS = {  # with their options that take a value
+    "noglob": (), "nocorrect": (), "eatmydata": (), "rlwrap": (), "torsocks": (), "torify": (), "dbus-run-session": (),
+    "proxychains": ("-f",), "proxychains4": ("-f",), "ssh-agent": ("-a", "-E", "-t"), "xcrun": ("--sdk", "--toolchain"),
+    "systemd-inhibit": (), "faketime": ("-f",), "chroot": ("--userspec", "--groups"), "dotenvx": ("-f", "--env-file"),
     "sudo": ("-u", "-g", "-h", "-p", "-C", "-T", "-U", "-D", "-R", "-r", "-t", "--user", "--group", "--prompt", "--host",
              "--close-from", "--chdir"),
     "doas": ("-u", "-C"), "pkexec": ("--user",), "command": (), "builtin": (), "exec": ("-a",), "nohup": (), "setsid": (),
@@ -16,29 +19,37 @@ WRAPPERS = {  # with their options that take a value
     "ltrace": ("-o", "-e", "-p", "-s", "-a", "-u", "--output"), "valgrind": (), "firejail": (),
     "unshare": ("-S", "-G", "-R", "-w", "--root", "--wd"), "numactl": ("-N", "-m", "-C", "-i", "-p"), "prlimit": (),
     "chrt": ("-T", "-P", "-D"), "taskset": ("-c", "--cpu-list"), "xvfb-run": ("-e", "-f", "-n", "-p", "-s"),
-    "systemd-run": ("-p", "-u", "-E", "-H", "-M", "--unit", "--property", "--setenv", "--description", "--slice"),
+    "systemd-run": ("-p", "-u", "-E", "-H", "-M", "--unit", "--property", "--setenv", "--description", "--slice",
+                    "--working-directory"),
     "entr": (), "watchexec": ("-w", "-e", "-i", "-s", "-d", "--watch", "--exts", "--ignore", "--signal", "--debounce"),
-    "npx": ("-p", "--package"), "bunx": ("-p", "--package"), "pnpx": (), "shx": (), "cross-env": (), "cross-env-shell": (),
+    "npx": ("-p", "--package", "--prefix", "--cache", "-w", "--workspace"), "bunx": ("-p", "--package"), "pnpx": (), "shx": (), "cross-env": (), "cross-env-shell": (),
     "dotenv": ("-e", "-v", "-f"),
     "timeout": ("-s", "-k", "--signal", "--kill-after"), "gtimeout": ("-s", "-k", "--signal", "--kill-after"),
-    "env": ("-u", "--unset"),
+    "env": ("-u", "--unset", "-C", "--chdir", "-S", "--split-string"),
 }
+FOLDERS = {  # their options that name the folder to run in. Those of package managers may or may not do that.
+    "env": ("-C", "--chdir"), "sudo": ("-D", "--chdir"), "systemd-run": ("--working-directory",), "unshare": ("--wd",),
+    "uv": ("--directory",), "poetry": ("-C", "--directory"), "conda": ("--cwd",), "mamba": ("--cwd",)}
+FOUND = ("writes", "folders", "sets")  # what `unwrap` finds on the way
 OUTPUTS = {"time": ("-o", "--output"), "strace": ("-o", "--output"), "ltrace": ("-o", "--output"), "perf": ("-o", "--output")}
 RUNS = {  # the same for wrappers of two words
     ("npm", "exec"): ("-w", "--workspace", "--package"), ("npm", "x"): ("-w", "--workspace", "--package"),
     ("pnpm", "exec"): (), ("pnpm", "dlx"): ("--package",), ("yarn", "exec"): (), ("yarn", "dlx"): ("-p", "--package"),
     ("bun", "x"): (), ("uv", "run"): ("--with", "-p", "--python", "--extra", "--group", "--package", "--project",
-                                      "--env-file", "-m", "--module"),
+                                      "--env-file", "-m", "--module", "--directory"),
     ("poetry", "run"): (), ("pipenv", "run"): (), ("pdm", "run"): (), ("bundle", "exec"): (), ("rbenv", "exec"): (),
-    ("pyenv", "exec"): (), ("asdf", "exec"): (), ("conda", "run"): ("-n", "-p", "--name", "--prefix"),
-    ("mamba", "run"): ("-n", "-p", "--name", "--prefix"), ("perf", "stat"): ("-e", "-o", "-r", "--output"),
+    ("pyenv", "exec"): (), ("asdf", "exec"): (), ("conda", "run"): ("-n", "-p", "--name", "--prefix", "--cwd"),
+    ("mamba", "run"): ("-n", "-p", "--name", "--prefix", "--cwd"), ("perf", "stat"): ("-e", "-o", "-r", "--output"),
     ("perf", "record"): ("-e", "-o", "-F", "--output"), ("direnv", "exec"): (), ("op", "run"): (), ("doppler", "run"): (),
-    ("mise", "exec"): (), ("aws-vault", "exec"): (),
+    ("mise", "exec"): (), ("aws-vault", "exec"): (), ("hatch", "run"): (), ("pixi", "run"): ("-e", "--environment"),
+    ("rye", "run"): (), ("volta", "run"): ("--node", "--npm", "--yarn"), ("fnm", "exec"): ("--using",), ("infisical", "run"): (),
 }
 FETCHED = ("npx", "bunx", "pnpx", "npm", "pnpm", "yarn", "bun")  # these may name a version: `npx rimraf@5`
 PACKAGED = {"rimraf", "del", "del-cli", "trash", "shx", "cross-env"}  # `yarn rimraf x` runs these without a word between
 MANAGERS = {"npm": ("--prefix", "-C", "-w", "--workspace"), "pnpm": ("-C", "--dir", "--filter", "-F"), "yarn": ("--cwd",),
-            "bun": ("--cwd", "--filter")}
+            "bun": ("--cwd", "--filter"), "uv": ("--directory", "--project", "--config-file"),
+            "poetry": ("-C", "--directory", "-P", "--project"), "pdm": ("-p", "--project"), "bundle": ("--gemfile",),
+            "hatch": ("-p", "--project", "-e", "--env")}
 GNU = set("rm mv cp ln find sed awk tar sort split csplit truncate touch chmod chown chgrp mkdir rmdir tee dd shred install "
           "unlink xargs mkfifo mknod nice env stdbuf timeout uniq".split())  # Homebrew installs these as `grm` and so on
 
@@ -77,26 +88,29 @@ def take_options(name, rest, valued):
     return found, rest
 
 
-def manager(name, args):
+def manager(name, args, seen):
     """`pnpm --filter web exec` is `pnpm exec`, and `yarn rimraf` is `yarn exec rimraf`."""
     found, rest = take_options(name, args[1:], MANAGERS[name])
     word = texts(rest[:1])
-    if word == ["run"] and texts(rest[1:2])[:1] and texts(rest[1:2])[0] in PACKAGED:
+    if name in FETCHED and word == ["run"] and texts(rest[1:2])[:1] and texts(rest[1:2])[0] in PACKAGED:
         rest = rest[1:]
-    elif not word or (name, word[0]) not in RUNS and not (word[0] in PACKAGED and name != "npm"):
+    elif not word or (name, word[0]) not in RUNS and not (word[0] in PACKAGED and name in FETCHED and name != "npm"):
         return args
-    if any(option in ("-C", "--dir", "--cwd", "--prefix") for option, _ in found):
-        raise Refuse("homebound does not follow `%s` with another folder. Use `cd folder && ...`." % name)
+    for option, value in found:
+        if value and option in FOLDERS.get(name, ("-C", "--dir", "--cwd", "--prefix")):
+            seen["folders"].append((value, name in FOLDERS))
     return [args[0]] + ([] if (name, word[0]) in RUNS else [Field("exec")]) + rest
 
 
-def unwrap(args, writes=None):
-    """The command inside. The files that the wrappers write, as in `time -o FILE`, are added to `writes`."""
-    args = list(args)
+def unwrap(args, seen=None):
+    """The command inside. What the wrappers do beside running it is added to `seen`, a list for each name in FOUND:
+    the files that they write, as in `time -o FILE`, the folders that they go to, and the variables that they set."""
+    args, given_seen = list(args), seen is not None
+    seen = seen if given_seen else {kind: [] for kind in FOUND}
     while args and isinstance(args[0], Field):
         name = plain_name(args[0].text)
         if name in MANAGERS:
-            args = manager(name, args)
+            args = manager(name, args, seen)
         two = (name, texts(args[1:2])[0]) if len(args) > 1 else None
         if two in RUNS:
             valued, rest = RUNS[two], args[2:]
@@ -110,14 +124,19 @@ def unwrap(args, writes=None):
             break
         found, rest = take_options(name, rest, valued)
         given = {option for option, _ in found}
-        if name in ("sudo", "env") and given & {"-D", "--chdir", "-C"} and not (name == "sudo" and "-C" in given) or (
-                name == "env" and given & {"-S", "--split-string"}):
-            raise Refuse("homebound does not follow `%s %s`. Use `cd folder && ...`." % (name, " ".join(sorted(given))))
-        if writes is not None:
-            writes += [value for option, value in found if option in OUTPUTS.get(name, ()) and value]
-        if name in ("env", "sudo", "cross-env", "cross-env-shell"):
-            while rest and (isinstance(rest[0], Field) and re.match(r"\w+=", rest[0].text)
-                            or isinstance(rest[0], Mystery) and re.match(r"\w+=", rest[0].source)):
+        seen["folders"] += [(value, True) for option, value in found if option in FOLDERS.get(name, ()) and value]
+        seen["writes"] += [value for option, value in found if option in OUTPUTS.get(name, ()) and value]
+        split = [value for option, value in found if name == "env" and option in ("-S", "--split-string") and value]
+        if split:  # env cuts this text into words, much as a shell does
+            words = split + rest
+            body = " ".join(arg.source if isinstance(arg, Mystery) else arg.text if arg is split[0] else shlex.quote(arg.text)
+                            for arg in words)
+            args = [Field("bash"), Field("-c"), Mystery(body) if any(isinstance(arg, Mystery) for arg in words) else Field(body)]
+            break
+        if name in ("env", "sudo", "cross-env", "cross-env-shell", "doas"):
+            while rest and re.match(r"\w+=", rest[0].source if isinstance(rest[0], Mystery) else rest[0].text):
+                variable, value = (rest[0].source if isinstance(rest[0], Mystery) else rest[0].text).split("=", 1)
+                seen["sets"].append((variable, Mystery(value) if isinstance(rest[0], Mystery) else Field(value)))
                 rest = rest[1:]
         if name == "sudo" and given & {"-s", "-i", "--shell", "--login"}:
             login = [Field("-l")] if given & {"-i", "--login"} else []
@@ -128,7 +147,7 @@ def unwrap(args, writes=None):
             else:
                 body = Field(" ".join(map(shlex.quote, texts(rest))))
             return [Field("su")] + login + [Field("-c"), body]
-        if name in ("timeout", "gtimeout", "chrt") or name == "taskset" and not given & {"-c", "--cpu-list"}:
+        if name in ("timeout", "gtimeout", "chrt", "faketime", "chroot") or name == "taskset" and not given & {"-c", "--cpu-list"}:
             rest = rest[1:]
         if name in FETCHED:
             call = [value for option, value in found if option in ("-c", "--call")]
@@ -137,4 +156,6 @@ def unwrap(args, writes=None):
             if rest and isinstance(rest[0], Field):
                 rest[0] = Field(re.sub(r"(?<=.)@.*", "", rest[0].text))
         args = rest
+    if seen["folders"] and not given_seen:
+        raise Refuse("homebound does not follow a command that goes to another folder here. Use `cd folder && ...`.")
     return args

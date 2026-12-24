@@ -15,7 +15,10 @@ class Text:
 
 
 class Var:
-    """$NAME, $1, ${NAME}, or with an operator and a word after it, ${NAME%.js}."""
+    """$NAME, $1, ${NAME}, or with an operator and a word after it, ${NAME%.js}.
+
+    `NAME[@]` is a whole array, and `@[@]` is what "$@" holds. For ${NAME/a/b} the word is the pair of plain texts.
+    """
 
     def __init__(self, name, quoted, op=None, word=None):
         self.name, self.quoted, self.op, self.word = name, quoted, op, word
@@ -26,6 +29,13 @@ class Sub:
 
     def __init__(self, script, quoted, sign=None):
         self.script, self.quoted, self.sign = script, quoted, sign
+
+
+class Array:
+    """What stands between the brackets of NAME=(...), or of NAME+=(...) if `more`."""
+
+    def __init__(self, words, more):
+        self.words, self.more = words, more
 
 
 class Unknown:
@@ -70,7 +80,7 @@ class Script:
 
 
 class Shape:
-    """if, while, for, case, ( ), (( )), { }, ! and functions."""
+    """if, while, for, case, ( ), (( )), { }, ! and functions. A `case` with a branch for all else has a name."""
 
     def __init__(self, kind, scripts, redirects=(), name=None, words=()):
         self.kind, self.scripts, self.redirects, self.name, self.words = kind, scripts, list(redirects), name, words
@@ -82,6 +92,8 @@ REDIRECTS = {"<<<", "&>>", "<<-", "&>", ">>", ">&", ">|", "<<", "<&", "<>", "<",
 ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b", "f": "\f", "v": "\v",
            "\\": "\\", "'": "'", '"': '"', "?": "?"}
 ENDS = {"then", "do", "done", "fi", "elif", "else", "esac", "}"}
+PLAIN = re.compile(r"[^\s;&|()<>'\"\\$`]+")  # in a word, these mean nothing special
+QUOTED = re.compile(r"[^\"\\$`]+")  # the same between double quotes
 NAME = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")
 
 
@@ -197,6 +209,8 @@ class Reader:
         end = self.i
         if end < len(self.s) and self.s[end] in "@*#?$!-0123456789":
             self.i += 1
+            if self.s[end] == "@" or self.s[end] == "*" and not quoted:
+                return Var("@[@]", quoted)
             return Var(self.s[end], quoted) if self.s[end].isdigit() else Unknown(self.s[start : self.i])
         while end < len(self.s) and self.s[end] in NAME:
             end += 1
@@ -209,6 +223,17 @@ class Reader:
         """${NAME}, ${NAME:-word}, ${NAME%word} and the like, or None for anything harder."""
         if is_name(body) or body.isdigit():
             return Var(body, quoted)
+        if body == "@":
+            return Var("@[@]", quoted)
+        found = re.fullmatch(r"([A-Za-z_]\w*)\[(@|\*|\d+)\]", body)
+        if found and not (quoted and found[2] == "*"):
+            return Var(found[1] + "[@]", quoted, "[" if found[2].isdigit() else None)
+        found = re.fullmatch(r"([A-Za-z_]\w*|\d+)(\^\^?|,,?)", body)
+        if found:
+            return Var(found[1], quoted, found[2])
+        found = re.fullmatch(r"([A-Za-z_]\w*|\d+)(//?)([^][/#%*?$`'\"\\][^][/*?$`'\"\\]*)(?:/([^/$`'\"\\&~]*))?", body)
+        if found:
+            return Var(found[1], quoted, found[2], (found[3], found[4] or ""))
         found = re.fullmatch(r"([A-Za-z_]\w*|\d+)(:?[-=?]|%%?|##?)(.*)", body, re.S)
         if not found or "$(" in body or "`" in body:
             return None
@@ -256,7 +281,7 @@ class Reader:
 
     def double(self, closing='"'):
         """The inside of double quotes, or of a heredoc if `closing` is None."""
-        parts, text = [], ""
+        parts, text = [], []
         while True:
             if self.i >= len(self.s):
                 if closing is None:
@@ -267,28 +292,28 @@ class Reader:
                 self.i += 1
                 break
             if c == "\\" and self.s[self.i + 1 : self.i + 2] in ("$", "`", '"', "\\"):
-                text += self.s[self.i + 1]
+                text.append(self.s[self.i + 1])
                 self.i += 2
             elif c in "$`":
-                parts.append(Text(text, True))
-                text = ""
+                parts.append(Text("".join(text), True))
+                text = []
                 parts.append(self.dollar(True) if c == "$" else self.backticks(True))
             else:
-                text += c
-                self.i += 1
-        parts.append(Text(text, True))
+                run = QUOTED.match(self.s, self.i)
+                text.append(run[0] if run else c)
+                self.i += len(text[-1])
+        parts.append(Text("".join(text), True))
         return parts
 
     def word(self):
         """The word that starts here, or None if none does."""
         self.blanks()
-        start, parts, text = self.i, [], ""
+        start, parts, text = self.i, [], []
 
         def flush():
-            nonlocal text
             if text:
-                parts.append(Text(text, False))
-            text = ""
+                parts.append(Text("".join(text), False))
+            text.clear()
 
         while self.i < len(self.s):
             c = self.s[self.i]
@@ -303,10 +328,11 @@ class Reader:
             if c == "(":
                 if self.i == start:
                     break
-                if text.endswith("=") and not parts and is_name(text[:-1].rstrip("+")):
+                name = "".join(text)
+                if name.endswith("=") and not parts and is_name(name[:-1].rstrip("+")):
                     self.i += 1  # name=(an array)
                     flush()
-                    parts.append(Unknown("(" + self.balanced("(", ")") + ")"))
+                    parts.append(self.array(name.endswith("+=")))
                     continue
                 break
             if c == "'":
@@ -331,12 +357,31 @@ class Reader:
                 flush()
                 parts.append(self.backticks(False))
             else:
-                text += c
-                self.i += 1
+                run = PLAIN.match(self.s, self.i)
+                text.append(run[0] if run else c)
+                self.i += len(text[-1])
         flush()
         if self.i == start:
             return None
         return Word(parts, self.s[start : self.i])
+
+    def array(self, more):
+        """What stands between the brackets of an array, up to the closing one."""
+        back, words = self.i, []
+        try:
+            while True:
+                self.lines()
+                if self.at(")"):
+                    self.i += 1
+                    return Array(words, more)
+                word = self.word()
+                if word is None or word.source.startswith("["):  # `[name]=value`
+                    break
+                words.append(word)
+        except CannotRead:
+            pass
+        self.i = back
+        return Unknown("(" + self.balanced("(", ")") + ")")
 
     def read_heredocs(self):
         waiting, self.heredocs = self.heredocs, []
@@ -458,7 +503,7 @@ class Reader:
         if keyword == "case":
             words = [self.word()]
             self.need("in")
-            scripts = []
+            scripts, every = [], None
             self.lines()
             while self.peek() != "esac":
                 if self.operator() == "(":
@@ -466,15 +511,18 @@ class Reader:
                 while self.operator() != ")":
                     if self.operator() == "|":
                         self.take("|")
-                    elif self.word() is None:
+                        continue
+                    word = self.word()
+                    if word is None:
                         raise CannotRead("a `case` is not closed")
+                    every = "every" if word.bare() == "*" else every
                 self.take(")")
                 scripts.append(self.script({";;", ";&", ";;&", "esac"}))
                 if self.operator() in (";;", ";&", ";;&"):
                     self.take(self.operator())
                 self.lines()
             self.need("esac")
-            return Shape("case", scripts, self.redirects(), None, words)
+            return Shape("case", scripts, self.redirects(), every, words)
         if keyword == "function":
             word = self.word()
             if self.operator() == "(":
@@ -556,7 +604,7 @@ class Reader:
             return plain.split("[")[0], None
         if not is_name(plain):
             return None
-        if name.endswith("+"):
+        if name.endswith("+") and not isinstance(word.parts[-1], Array):
             return plain, None
         return plain, Word(([Text(value, False)] if value else []) + word.parts[1:], word.source)
 

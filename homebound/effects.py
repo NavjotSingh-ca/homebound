@@ -9,21 +9,25 @@ import fnmatch
 import itertools
 import os
 import re
+import shlex
 
 from . import core
 from .find import ACTIONS, File, Tests, file_at, files_below
-from .parts import NUMBER, Field, Mystery, Refuse, fill, in_folder, options, pattern, with_arguments
+from .parts import NUMBER, Field, Known, Mystery, Refuse, fill, in_folder, options, pattern, with_arguments
 from .programs import Programs, has
-from .syntax import CannotRead, Pipe, Simple, Sub, Text, Unknown, Var, read
+from .syntax import Array, CannotRead, Pipe, Simple, Sub, Text, Unknown, Var, Word, read
+from .tools import STEERS, Tools
 from .values import Values, numbers
-from .wrappers import plain_name, unwrap
+from .wrappers import FOUND, plain_name, unwrap
 
 MOST = 256  # ways a command can go before homebound stops counting
+MANY = 4096  # words that braces can stand for, and letters in a path
+SPECIAL = re.compile(r"[]*?[{},~]")  # what can be active in a Field
 DELETES = re.compile(r"(?:^|[^\w.-])(?:rm|rmdir|unlink|shred|truncate|mv|dd)\s|\s-delete\b")
 # The same for all that may change a file. Used for the few commands that homebound cannot read at all.
 CHANGES = re.compile(r"(?:^|[^\w.-])(?:%s)\s|>(?!&|\s*/dev/)" % "|".join(
     "cp ln install touch mkdir tee sed chmod chown chgrp rsync scp tar unzip zip gzip gunzip git curl wget patch perl xargs "
-    "find sort split npx eval sh bash zsh".split()))
+    "find sort split npx npm pnpm yarn make docker podman eval sh bash zsh".split()))
 DESTROYS = ("delete", "move", "destroy", "empty")  # doing this to all of a folder is too much, even inside the project
 SAFE_DEVICES = re.compile(r"/dev/(null|zero|stdout|stderr|tty|fd/\d+)$")
 
@@ -33,7 +37,7 @@ class State:
 
     def __init__(self, folders, values, functions):
         self.folders = folders  # the folders that may be the current one, as the shell would write them
-        self.values = values  # variable -> the Fields it may hold, or None if unknown
+        self.values = Known(values)
         self.functions = functions
         self.back = None  # the folders that `cd -` may go to
         self.stack = ()  # the folders that `popd` goes back to, or None if unknown
@@ -44,6 +48,7 @@ class State:
         new.back, new.stack, new.slips = self.back, self.stack, self.slips
         for name, value in changes.items():
             setattr(new, name, value)
+        new.values = Known(new.values)
         return new
 
     def key(self):
@@ -65,10 +70,12 @@ def join(*states):
         first.folders = None if None in (first.folders, other.folders) else first.folders | other.folders
         first.back = None if None in (first.back, other.back) else first.back | other.back
         first.stack = first.stack if first.stack == other.stack else None
+        values = {}
         for name in set(first.values) | set(other.values):
             mine, theirs = first.values.get(name), other.values.get(name)
             both = None if None in (mine, theirs) else mine | theirs
-            first.values[name] = both if both is None or len(both) <= MOST else None
+            values[name] = both if both is None or len(both) <= MOST else None
+        first.values = Known(values)
         first.functions.update(other.functions)
     if first.folders is not None and len(first.folders) > MOST:
         first.folders = None
@@ -83,25 +90,38 @@ def show(place):
 
 
 def braces(field):
-    """{a,b} becomes two fields, and so does {1..2}. Nesting is left to Refuse."""
-    text = field.text
-    opening = next((i for i in sorted(field.active) if text[i] == "{"), None)
-    if opening is None:
-        return [field]
-    closing = next((i for i in sorted(field.active) if i > opening and text[i] in "{}"), None)
-    if closing is None or text[closing] == "{":
-        raise CannotRead("it nests braces")
-    commas = [i for i in sorted(field.active) if opening < i < closing and text[i] == ","]
-    if not commas:
-        steps = brace_range(text[opening + 1 : closing])
-        if steps:
-            return [one for step in steps for one in braces(field.part(0, opening) + step + field.part(closing + 1))]
-        return [Field(text, field.active - {opening, closing}, field.without)]
-    found, edges = [], [opening] + commas + [closing]
-    for start, end in zip(edges, edges[1:]):
-        kept = list(range(opening)) + list(range(start + 1, end)) + list(range(closing + 1, len(text)))
-        found += braces(Field("".join(text[i] for i in kept), (n for n, i in enumerate(kept) if i in field.active),
-                              field.without))
+    """{a,b} becomes two fields, and so do {1..2} and {a,{b,c}d}."""
+    found, todo = [], [field]
+    while todo:
+        if len(found) + len(todo) > MANY:
+            raise CannotRead("its braces stand for too many words")
+        field = todo.pop()
+        text, marks = field.text, sorted(i for i in field.active if field.text[i] in "{,}")
+        opening = next((i for i in marks if text[i] == "{"), None)
+        if opening is None:
+            found.append(field)
+            continue
+        level, commas, closing = 0, [], None
+        for i in marks:
+            if i >= opening:
+                level += {"{": 1, "}": -1, ",": 0}[text[i]]
+                if level == 0:
+                    closing = i
+                    break
+                if text[i] == "," and level == 1:
+                    commas.append(i)
+        if closing is None:
+            raise CannotRead("a brace is not closed")
+        steps = None if commas else brace_range(text[opening + 1 : closing])
+        if commas:
+            edges = [opening] + commas + [closing]
+            made = [field.part(0, opening) + field.part(start + 1, end) + field.part(closing + 1)
+                    for start, end in zip(edges, edges[1:])]
+        elif steps:
+            made = [field.part(0, opening) + step + field.part(closing + 1) for step in steps]
+        else:
+            made = [Field(text, field.active - {opening, closing}, field.without)]
+        todo += reversed(made)
     return found
 
 
@@ -119,7 +139,7 @@ def brace_range(inside):
     return None
 
 
-class Shell(Programs, Values):
+class Shell(Programs, Tools, Values):
     def __init__(self, policy, folder):
         self.policy, self.calls = policy, 0
         # The disk is read before the command runs, so what the command does to links itself is kept here.
@@ -128,6 +148,9 @@ class Shell(Programs, Values):
         self.gits = set()  # places where it makes a .git, as `git clone` does
         self.source = None  # where the command reads its standard input from, as values.feed gives it
         self.around = None  # the same for the brackets or the loop that it stands in
+        self.scripts = {}  # place -> the text that it writes to a file there, to be followed if it runs that file
+        self.git_aliases = {}  # git's own names for commands, set with `git config` or `git -c`
+        self.aliases = {}  # what `alias` sets, since some shells use it at once
         self.risky = set()  # variables that were given a deleting command at some point
         self.traps, self.exits = [], []  # what `trap` holds, and what was known where this shell may exit
         self.start = State(frozenset([folder]), {}, {})
@@ -265,7 +288,7 @@ class Shell(Programs, Values):
         for script in node.scripts:
             # A branch may fall through to the next, so each one starts from all that came before.
             ends += self.script(script, join(*ends) or state)
-        end = join(*ends)
+        end = join(*ends[node.name == "every" :])  # with a branch for all else, one of them is taken
         return end, end
 
     def loop(self, state, once):
@@ -319,14 +342,25 @@ class Shell(Programs, Values):
         for part in word.parts if word else ():
             if isinstance(part, Sub):
                 self.apart(lambda: self.script(part.script, state), state)
-            elif isinstance(part, Var) and part.word:
+            elif isinstance(part, Var) and isinstance(part.word, Word):
                 self.substitutions(part.word, state)
+            elif isinstance(part, Array):
+                for inner in part.words:
+                    self.substitutions(inner, state)
             elif isinstance(part, Unknown) and ("$(" in part.source or "`" in part.source):
                 self.hidden(part.source)
 
     def expand(self, word, state):
         """The ways a word can turn out, each a list of fields."""
+        filled = [part for part in word.parts if not isinstance(part, Text) or part.text]
         whole = word.parts[0] if len(word.parts) == 1 else None
+        array = filled[0] if len(filled) == 1 and isinstance(filled[0], Var) and filled[0].name.endswith("[@]") else None
+        if array and array.op is None:
+            found = self.value(array.name, state)
+            if found is None or not array.quoted and ("IFS" in state.values or any(
+                    re.search(r"[\s*?[]|^$", f.text) for fields in found for f in fields if not f.has_glob())):
+                return [[Mystery(word.source)]]
+            return [list(fields) for fields in found]
         if isinstance(whole, Var) and whole.op is None and not whole.quoted and "IFS" not in state.values:
             found = self.value(whole.name, state)
             if found and any(re.search(r"\s", f.text) for f in found) and not any(set("*?[{") & set(f.text) for f in found):
@@ -336,9 +370,12 @@ class Shell(Programs, Values):
             if found is not None and not any(re.search(r"\s", f.text) for f in found):
                 return [found]
         ways = [(Field(""), False)]  # the text so far, and whether anything was quoted
-        for part in word.parts:
+        for part, following in itertools.zip_longest(word.parts, word.parts[1:]):
             if isinstance(part, Text):
-                pieces, quoted = [Field(part.text, () if part.quoted else range(len(part.text)))], part.quoted
+                active = () if part.quoted else (found.start() for found in SPECIAL.finditer(part.text))
+                pieces, quoted = [Field(part.text, active)], part.quoted
+            elif isinstance(part, Var) and isinstance(following, Text) and re.match(r":[ahrtePA](?!\w)", following.text):
+                return [[Mystery(word.source)]]  # to zsh, $x:h is the folder of x
             else:
                 found = self.part_value(part, state)
                 if found is None:
@@ -394,8 +431,13 @@ class Shell(Programs, Values):
             ways = [way if len(way) == 1 else [[Mystery(word.source)]] for way, word in zip(ways, node.words)]
         good, bad = [], []
         self.source = self.feed(node, before)
+        if node.words[0].bare() in ("cat", "echo", "printf"):
+            for redirect in node.redirects:
+                if redirect.op in (">", ">>", ">|"):
+                    targets = self.expand(redirect.target, state)
+                    self.note_script(targets[0] if len(targets) == 1 else [], self.input(node, state), state)
         # `GIT_DIR=x git ...` sets it for this command alone.
-        gits = [pair for pair in node.sets if pair[0] in ("GIT_DIR", "GIT_WORK_TREE")]
+        gits = [pair for pair in node.sets if pair[0] in STEERS]
         after, state = state, state.copy() if gits else state
         for name, word in gits:
             self.assign(state, name, word)
@@ -407,7 +449,10 @@ class Shell(Programs, Values):
         return (after, after) if gits else (join(*good), join(*bad))
 
     def assign(self, state, name, word):
-        found = None
+        found, part = None, word.parts[-1] if word is not None and word.parts else None
+        if isinstance(part, Array):
+            self.assign_array(state, name, word, part)
+            return
         if word is not None:
             if DELETES.search(word.source + " "):
                 self.risky.add(name)
@@ -423,6 +468,21 @@ class Shell(Programs, Values):
                 found = frozenset(listed) if listed else None
         state.values[name] = found
 
+    def assign_array(self, state, name, word, array):
+        if DELETES.search(word.source + " "):
+            self.risky.add(name)
+        old, added = self.value(name + "[@]", state) if array.more else frozenset([()]), []
+        for one in array.words:
+            ways = self.expand(one, state)
+            if len(ways) != 1 or any(isinstance(field, Mystery) for field in ways[0]):
+                old = None
+                break
+            added += ways[0]
+        state.values[name] = None  # the first of them, or in zsh all
+        # What is in it already is not added again, so that a loop comes to an end.
+        state.values[name + "[@]"] = old and frozenset(fields + tuple(f for f in added if not array.more or f not in fields)
+                                                       for fields in old)
+
     def redirect(self, redirect, state):
         self.substitutions(redirect.target, state)
         if redirect.op not in (">", ">>", ">|", "&>", "&>>", "<>", ">&"):
@@ -433,22 +493,52 @@ class Shell(Programs, Values):
                     continue
                 self.change(field, state, core.FOLLOW, "write to")
 
+    def note_script(self, targets, text, state):
+        """Remembers what a command writes to a file, in case it runs that file later."""
+        for target in targets if text is not None and state.folders is not None else ():
+            if isinstance(target, Field) and not target.has_glob() and not SAFE_DEVICES.match(target.text):
+                for place in self.spots(target, state):
+                    self.scripts[place] = text
+
+    def script_in(self, target, state):
+        """The text that this command wrote to a file, or None."""
+        if not self.scripts or isinstance(target, Mystery) or target.has_glob() or (
+                state.folders is None and not target.text.startswith("/")):
+            return None
+        return next((self.scripts[place] for place in self.spots(target, state) if place in self.scripts), None)
+
     def launch(self, args, state):
         """Follows one command, given as fields."""
         self.calls += 1
         if self.calls > 20000:
             raise Refuse("This command can go too many ways for homebound to check. Split it up.")
-        writes = []
-        args = unwrap(args, writes)
-        for target in writes:
+        found = {kind: [] for kind in FOUND}
+        args = unwrap(args, found)
+        for target in found["writes"]:
             self.change(target, state, core.FOLLOW, "write to")
         if not args:
             return state, state
+        if found["folders"] or found["sets"]:
+            inner = state.copy()
+            for name, value in found["sets"]:
+                inner.values[name] = None if isinstance(value, Mystery) else frozenset([value])
+            for folder, sure in found["folders"]:  # `sure`: it certainly runs there
+                there = self.run_cd([folder], inner)[0].folders
+                inner.folders = there if sure else None if None in (there, inner.folders) else there | inner.folders
+            self.launch(args, inner)
+            return state, state
         if isinstance(args[0], Mystery):
+            known = re.fullmatch(r"(?:\$\(|`)(?:command -v|which|type -[pP]) ([\w.+-]+)[)`]", args[0].source)
+            if known:
+                return self.launch([Field(known[1])] + args[1:], state)
             if self.risky & set(re.findall(r"\w+", args[0].source)):
                 raise unknown_target(args[0], "do")
             return self.launch(args[1:], state) if len(args) > 1 else (state, state)  # `$SUDO rm x`
         name, args = "source" if args[0].text == "." else args[0].text, args[1:]
+        if name.startswith("=") and len(name) > 1:  # zsh reads `=rm` as the path of rm
+            name = name[1:]
+        if name in self.aliases:
+            return self.launch_alias(name, args, state)
         if name in state.functions:
             body = state.functions[name]
             inner = with_arguments(state.copy(), [Field(name)] + args)
@@ -457,15 +547,28 @@ class Shell(Programs, Values):
             for end in (good, bad):
                 if end is not None:
                     end.functions[name] = body
-                    end.values.update({digit: state.values.get(digit) for digit in "0123456789"})
+                    end.values.update({digit: state.values.get(digit) for digit in list("0123456789") + ["@[@]"]})
             return join(good, bad, state), join(good, bad, state)
         action = getattr(self, "run_" + plain_name(name).replace("-", "_"), None)
         if action is None:
-            return state, state
+            text = self.script_in(Field(name), state) if "/" in name else None
+            if text is not None:
+                self.run_script_text(text, [Field(name)] + args, state)
+                return state, state
+            action = lambda args, state: self.run_tool(plain_name(name), args, state)
         try:
             return action(args, state) or (state, state)
         except Refuse as reason:
             raise self.explained(reason, action, args, state)
+
+    def launch_alias(self, name, args, state):
+        """Checks both ways, as a shell may or may not use an alias that the same command sets."""
+        body = self.aliases.pop(name)
+        rest = " ".join(arg.source if isinstance(arg, Mystery) else arg.text if arg.has_glob() else shlex.quote(arg.text)
+                        for arg in args)
+        ends = [end for end in self.nested(body + " " + rest, state) + self.launch([Field(name)] + args, state)]
+        self.aliases[name] = body
+        return join(*ends), join(*ends)
 
     def explained(self, reason, action, args, state):
         """If the command is only refused for a `cd` before it that may fail, says so."""
@@ -520,7 +623,7 @@ class Shell(Programs, Values):
         return state.copy(folders=frozenset(found), back=state.folders, slips=slips), failed
 
     def run_pushd(self, args, state):
-        if not args:
+        if not args or any(isinstance(arg, Field) and re.match(r"[-+]\d|-n", arg.text) for arg in args):
             return state.copy(folders=None, stack=None), state
         good, bad = self.run_cd(args, state)
         good.stack = None if state.stack is None or state.folders is None else state.stack + (state.folders,)
@@ -555,7 +658,7 @@ class Shell(Programs, Values):
             else:
                 continue
             new.values[name.rstrip("+")] = None if name.endswith("+") else value
-        return new, state
+        return new, new
 
     run_local = run_declare = run_typeset = run_readonly = run_export
 
@@ -595,7 +698,14 @@ class Shell(Programs, Values):
         new = with_arguments(state.copy(), [])
         return new, new
 
+    def run_alias(self, args, state):
+        for arg in args:
+            name, sign, body = (arg.source if isinstance(arg, Mystery) else arg.text).partition("=")
+            if sign:
+                self.aliases[name] = body
+
     def run_eval(self, args, state):
+        args = args[1:] if args and isinstance(args[0], Field) and args[0].text == "--" else args
         text = " ".join(a.source if isinstance(a, Mystery) else a.text for a in args)
         if any(isinstance(a, Mystery) for a in args):
             self.hidden(text)
@@ -625,6 +735,8 @@ class Shell(Programs, Values):
                 self.command_text(body, state, given=args[1:])
         elif args and isinstance(args[0], Mystery):
             self.hidden(args[0].source)  # `bash <(...)`
+        elif args and self.script_in(args[0], state) is not None:
+            self.command_text(self.script_in(args[0], state), state, given=args)
         elif not args or args[0].text in ("-", "/dev/stdin"):
             text = self.input(self.source, state)
             if text is not None:
@@ -682,6 +794,7 @@ class Shell(Programs, Values):
     def run_tee(self, args, state):
         for target in options(args)[1]:
             self.change(target, state, core.FOLLOW, "write to")
+        self.note_script(options(args)[1], self.input(self.source, state), state)
 
     def run_mkdir(self, args, state):
         for target in options(args, "-m", "--mode")[1]:
@@ -724,6 +837,8 @@ class Shell(Programs, Values):
 
     def run_sed(self, args, state):
         found, rest = options(args, "-e", "-f", "-l", "--expression", "--file", "--line-length")
+        self.sed_script([value for name, value in found if name in ("-e", "--expression") and value]
+                        or ([] if has(found, "-f", "--file") else rest[:1]), state)
         if not any(name.startswith(("-i", "-I")) or name == "--in-place" for name, _ in found):
             return
         rest = [arg for arg in rest if isinstance(arg, Mystery) or arg.text]  # `sed -i ''` on a Mac
@@ -801,7 +916,7 @@ class Shell(Programs, Values):
                 if trees or moves:
                     self.note_git(source, child, state)
         keeps_links = moves or trees or has(found, "-P", "-d", "--no-dereference", "--preserve")
-        if links or keeps_links and any(self.may_be_link(source, state) for source in sources):
+        if links or has(found, "-l", "-s", "--link", "--symbolic-link") or keeps_links and any(self.may_be_link(source, state) for source in sources):
             globs = [i for i in to.active if to.text[i] in "*?["]
             folder = Field(to.text[: to.text.rfind("/", 0, min(globs)) + 1] or ".") if globs else to
             self.made.update(places or self.spots(folder, state))
@@ -1197,6 +1312,8 @@ class Shell(Programs, Values):
                 raise core.Unclear("this same command removes a link there first")
             return target
 
+        if len(text) > MANY:
+            raise core.Unclear("it is too long")
         start = () if text.startswith("/") else core.resolve(core.MAX_LINKS, disk, core.FOLLOW, (), core.pieces(folder))
         return core.resolve(core.MAX_LINKS, disk, last, start, core.pieces(text))
 
