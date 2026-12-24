@@ -4,6 +4,7 @@ programs.py follows the programs whose arguments need more thought. Most of this
 homebound cannot work out is refused only if the program is known to write to it.
 """
 
+import os
 import re
 
 from . import core
@@ -62,7 +63,7 @@ READS = {"--dry-run", "--dry_run", "--help", "--version", "--list"}
 # Options that name a file or folder to write. `-o`, `--output` and other names that say so count for every program
 # that is not in OTHER_O, but only the ones here have to be clear.
 OUTPUTS = {
-    "gcc": "-o", "ld": "-o", "as": "-o", "rustc": "-o --out-dir", "swiftc": "-o", "ghc": "-o -outputdir", "nasm": "-o",
+    "gcc": "-o", "ld": "-o", "as": "-o", "strip": "-o", "rustc": "-o --out-dir", "swiftc": "-o", "ghc": "-o -outputdir", "nasm": "-o",
     "cargo": "--target-dir --root", "go": "-o -coverprofile -cpuprofile -memprofile", "javac": "-d -s -h", "kotlinc": "-d",
     "scalac": "-d", "uv": "-t --target --prefix -o --output-file", "gem": "-i --install-dir -n --bindir",
     "pip": "-t --target --prefix --root -d --dest --src -w --wheel-dir --log --report",
@@ -78,7 +79,8 @@ OUTPUTS = {
     "mkcert": "-cert-file -key-file -p12-file", "pytest": "--junitxml --junit-xml --basetemp --html", "coverage": "-d -o --directory",
     "mkdocs": "-d --site-dir", "hugo": "-d --destination", "jekyll": "-d --destination", "helm": "-d --destination --output-dir",
     "xcodebuild": "-derivedDataPath -archivePath -exportPath -resultBundlePath", "unar": "-o", "http": "-o --output",
-    "bazel": "--output_base --output_user_root", "docker": "-o --iidfile --cidfile --metadata-file", "sphinx-build": "-d", "redis-cli": "--rdb", "gifsicle": "-o --output",
+    "bazel": "--output_base --output_user_root",
+    "docker": "-o --iidfile --cidfile --metadata-file", "sphinx-build": "-d", "redis-cli": "--rdb", "gifsicle": "-o --output",
 }
 GUESSED = set("-o -out -outdir -output -output-directory --output --out --outfile --outFile --out-file --output-file --outputFile "
               "--outdir --outDir --out-dir --output-dir --outputDir --output-directory --output-path --dist-dir --dest-dir "
@@ -90,12 +92,15 @@ OTHER_O = {"grep", "egrep", "fgrep", "zgrep", "rg", "ag", "ack", "ssh", "sshfs",
 # Programs that change the files or folders they are given, with the options that make them do so, if they need one, and
 # after a "/" the ones that stop them.
 EDITS = {
-    "black": "/ --check --diff", "isort": "/ --check --check-only -c --diff --show-files", "rustfmt": "/ --check", "autopep8": "-i --in-place",
+    "black": "/ --check --diff", "isort": "/ --check --check-only -c --diff --show-files", "rustfmt": "/ --check",
+    "autopep8": "-i --in-place",
     "yapf": "-i --in-place", "autoflake": "-i --in-place / --check", "pyupgrade": "", "gofmt": "-w", "clang-format": "-i",
     "prettier": "-w --write", "eslint": "--fix", "oxlint": "--fix", "standard": "--fix", "stylelint": "--fix", "markdownlint": "--fix",
-    "biome": "--write --apply --fix", "rubocop": "-a -A -x --autocorrect --auto-correct --autocorrect-all", "ruff": "--fix format / --check --diff",
+    "biome": "--write --apply --fix", "rubocop": "-a -A -x --autocorrect --auto-correct --autocorrect-all",
+    "ruff": "--fix format / --check --diff",
     "yq": "-i --inplace", "dos2unix": "", "mogrify": "", "strip": "/ -o", "jpegoptim": "", "optipng": "", "tidy": "-m -modify",
-    "ed": "", "ex": "", "mdformat": "/ --check", "swiftformat": "/ --lint", "ktlint": "-F --format", "phpcbf": "", "sips": "-z -Z -s -r -c -f / --out -o",
+    "ed": "", "ex": "", "mdformat": "/ --check", "swiftformat": "/ --lint", "ktlint": "-F --format", "phpcbf": "",
+    "sips": "-z -Z -s -r -c -f / --out -o",
     "plutil": "-convert -replace -insert -remove / -o", "detox": "/ -n", "wipefs": "", "mkswap": "",
 }
 SETTINGS = {"--config", "-c", "--config-path", "--ignore-path", "--rulesdir", "--resolve-plugins-relative-to", "--cache-location",
@@ -108,12 +113,12 @@ LAST = {"convert", "montage", "composite", "wkhtmltopdf", "wkhtmltoimage", "qpdf
 MAKES = {"cargo new": 1, "cargo init": 1, "npm create": 2, "npm init": 2, "pnpm create": 2, "yarn create": 2, "bun create": 2,
          "django-admin startproject": 2, "rails new": 1, "uv init": 1, "uv venv": 1, "poetry new": 1, "flutter create": 1,
          "meson setup": 1, "composer create-project": 2, "helm create": 1, "jekyll new": 1, "hugo new": 2, "mix new": 1,
-         "dart create": 1, "npx degit": 1, "virtualenv": 0, "venv": 0, "degit": 1, "sphinx-build": 1, "mksquashfs": 1,
+         "dart create": 1, "npx degit": 1, "virtualenv": 0, "venv": 0, "degit": 1, "sphinx-build": 1, "mksquashfs": 1, "xxd": 1,
          "svn checkout": 2, "svn co": 2, "svn export": 2, "hg clone": 2}
 
 # Variables that move what a program changes to another place, for the names of the programs that read them.
 STEERS = {"GIT_DIR": "git", "GIT_WORK_TREE": "git", "CARGO_TARGET_DIR": "cargo", "GOBIN": "go", "PIP_TARGET": "pip",
-          "PIP_PREFIX": "pip"}
+          "PIP_PREFIX": "pip", "npm_config_prefix": "npm", "NPM_CONFIG_PREFIX": "npm"}
 
 TEXT = r"""(?:[rbu]{0,2}(?:'(?P<a%s>[^'\\\n$]*)'|"(?P<b%s>[^"\\\n$]*)"|`(?P<c%s>[^`\\\n$]*)`))"""  # a plain text in code
 
@@ -140,6 +145,8 @@ MOVES = code(r"\b(rename|renames|renameSync|move|copy|copy2|copyfile|copytree|co
 RUNS = code(r"\b(?:system|popen|execSync|child_process\.exec|shell_exec|getoutput|(?:subprocess|sp)\.\w+)\s*\(?\s*@")
 RUNS_LIST = re.compile(r"\b(?:subprocess|sp)\.\w+\(\s*\[([^][()]*)\]|\b(?:spawnSync|spawn|execFileSync|execFile)\(\s*(['\"][^)]*)\)")
 ONE = code("@")
+SQL_WRITES = re.compile(r"\b(insert\s+(or|into)|update\s+\w|delete\s+from|drop\s|create\s|alter\s|replace\s+into|vacuum"
+                        r"|reindex)|\.(import|restore|read)\b", re.I)
 
 ADDRESS = r"(?:.*[;{}])?\s*(?:(?:\d+|\$|/(?:\\.|[^/\\])*/I?)(?:,(?:\d+|\$|/(?:\\.|[^/\\])*/I?))?)?\s*!?\s*"
 SED_WRITES = re.compile(ADDRESS + r"(?:[wW]\s+|s([^\w\s\\])(?:\\.|(?!\1)[^\\])*\1(?:\\.|(?!\1)[^\\])*\1[gpiIeEmM0-9]*w\s+)(\S.*)")
@@ -212,8 +219,8 @@ class Tools:
         for target in named(args, sure):
             self.writes(git_at(target, base[0]) if base else target, state, sure=True)
         for target in named(args, GUESSED - sure - ({"-o", "--output"} if name in OTHER_O else set())):
-            if isinstance(target, Field) and re.search(r"[/.]", target.text):  # `-o json` is no file
-                self.writes(target, state)
+            if isinstance(target, Field) and (re.search(r"[/.]", target.text) or self.there(target, state)):
+                self.writes(target, state)  # `-o json` is no file, unless there is one
         if name in EDITS:
             self.edits(name, args, state)
         if name in LAST and len(first) > 1 and isinstance(first[-1], Field) and not (name == "convert" and first[0] == Field("identify")):
@@ -233,6 +240,12 @@ class Tools:
                 self.known(target, "write to")
         elif target.text and (state.folders is not None or target.text.startswith("/")) and not re.match(r"\w+://", target.text):
             self.arrive(target, state)
+
+    def there(self, target, state):
+        """Does this name stand for something that is there, or that this command makes a link of?"""
+        if state.folders is None or target.has_glob():
+            return False
+        return any(os.path.lexists("/" + "/".join(place)) or place in self.made for place in self.spots(target, state, core.STAY))
 
     def touches(self, target, state, verb):
         """A file or folder in which a program may change anything, but not a guarded file that is named."""
@@ -259,14 +272,17 @@ class Tools:
         if reads[:1] == ["only"]:
             if said[0] not in reads or said[:2] in (["mod", "graph"], ["mod", "why"], ["mod", "verify"], ["mod", "download"]):
                 return
-        elif known & set(reads) and not {"fix", "--fix"} & set(texts):
+        elif known & set(reads) - ({"-g", "--global"} if named(args, set(options)) else set()) and not {"fix", "--fix"} & set(texts):
             return
         verb = "run `%s` in" % " ".join([name] + [word for word in said[:1] if word not in ("", "none") and len(word) < 30])
         places = named(args, set(options)) + (words if name == "tsc" else words[1:2] if name in ("next", "vite", "astro") else [])
+        loses = any(re.search(r"clean|prune|purge|destroy|remove|uninstall", word) for word in said)
         if any(isinstance(place, Mystery) for place in places):
-            if any(re.search(r"clean|prune|purge|destroy|remove|uninstall", text) for text in texts):
+            if loses:
                 self.known(next(place for place in places if isinstance(place, Mystery)), verb.replace(" in", " on"))
             return
+        if not places and state.folders is None and loses:
+            self.folders(".", state)
         if not places:  # where a `cd` before it has failed, there is most likely nothing to build
             sure = frozenset(state.folders or ()) - set(state.slips)
             if sure:
@@ -344,21 +360,20 @@ class Tools:
         told = [arg.source if isinstance(arg, Mystery) else arg.text for arg in rest[1:]]
         text = self.input(self.source, state) if not told else None
         told += [text.text if isinstance(text, Field) else text.source] if text else [".read"] if self.source and not told else []
-        if rest and re.search(r"(?i)\b(insert\s+(or|into)|update\s+\w|delete\s+from|drop\s|create\s|alter\s|replace\s+into|vacuum|reindex)|\.(import|restore|read)\b",
-                              " ".join(told)):
+        if rest and SQL_WRITES.search(" ".join(told)):
             self.writes(rest[0], state)
 
     def tool_svn(self, args, state):
         rest = words_in(args, ("-m", "-r", "-F", "--depth", "--username", "--password", "--message", "--revision"))
-        if rest and isinstance(rest[0], Field) and rest[0].text not in ("checkout", "co", "export", "log", "info", "status", "st", "stat",
-                                                                        "diff", "di", "cat", "ls", "list", "blame", "praise",
-                                                                        "annotate", "help", "propget", "proplist", "pget"):
+        reads = "checkout co export log info status st stat diff di cat ls list blame praise annotate help propget proplist pget"
+        if rest and isinstance(rest[0], Field) and rest[0].text not in reads.split():
             for target in rest[1:] or [Field(".")]:
                 if not re.match(r"\w+://", plain(target) or ""):
                     self.touches(target, state, "run `svn %s` on" % rest[0].text)
 
     def tool_PlistBuddy(self, args, state):
-        if any(re.match(r"\s*(set|add|delete|clear|copy|import|merge|save|revert)", plain(body) or "", re.I) for body in named(args, {"-c"})):
+        writes = re.compile(r"\s*(set|add|delete|clear|copy|import|merge|save|revert)", re.I)
+        if any(writes.match(plain(body) or "") for body in named(args, {"-c"})):
             for target in words_in(args, ("-c",)):
                 self.writes(target, state)
 
@@ -393,9 +408,9 @@ class Tools:
 
     def tool_cpio(self, args, state):
         flags = [arg.text for arg in args if isinstance(arg, Field) and arg.text.startswith("-")]
-        if any(re.match(r"-[a-zA-Z]*[ip]|--extract|--pass-through", flag) for flag in flags) and not {"-t", "-it", "--list"} & set(flags):
-            place = named(args, {"-D", "--directory"}) or (
-                words_in(args, ("-F", "-I", "-H", "-E"))[-1:] if any(re.match(r"-[a-oq-zA-Z]*p", flag) for flag in flags) else [])
+        through = any(re.match(r"-[a-zA-Z]*p|--pass-through", flag) for flag in flags)
+        if (through or any(re.match(r"-[a-zA-Z]*i|--extract", flag) for flag in flags)) and not {"-t", "-it", "--list"} & set(flags):
+            place = named(args, {"-D", "--directory"}) or (words_in(args, ("-F", "-I", "-H", "-E"))[-1:] if through else [])
             self.into(place[-1] if place else Field("."), state)
         for target in named(args, {"-O"}):
             self.writes(target, state)

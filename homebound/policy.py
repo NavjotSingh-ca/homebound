@@ -12,7 +12,7 @@ SETTINGS = ".homebound.json"
 
 # In the project, an agent may not change these. Losing .git loses the way back from every other mistake, and the
 # settings files are what switches homebound on.
-GUARDED = [".git/HEAD", ".git/config", ".git/hooks", ".git/objects", ".git/refs",
+GUARDED = [".git/HEAD", ".git/config", ".git/hooks", ".git/objects", ".git/refs", ".git/packed-refs",
            ".claude/settings.json", ".claude/settings.local.json", SETTINGS]
 
 

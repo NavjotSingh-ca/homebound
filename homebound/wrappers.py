@@ -22,7 +22,8 @@ WRAPPERS = {  # with their options that take a value
     "systemd-run": ("-p", "-u", "-E", "-H", "-M", "--unit", "--property", "--setenv", "--description", "--slice",
                     "--working-directory"),
     "entr": (), "watchexec": ("-w", "-e", "-i", "-s", "-d", "--watch", "--exts", "--ignore", "--signal", "--debounce"),
-    "npx": ("-p", "--package", "--prefix", "--cache", "-w", "--workspace"), "bunx": ("-p", "--package"), "pnpx": (), "shx": (), "cross-env": (), "cross-env-shell": (),
+    "npx": ("-p", "--package", "--prefix", "--cache", "-w", "--workspace"), "bunx": ("-p", "--package"),
+    "pnpx": (), "shx": (), "cross-env": (), "cross-env-shell": (),
     "dotenv": ("-e", "-v", "-f"),
     "timeout": ("-s", "-k", "--signal", "--kill-after"), "gtimeout": ("-s", "-k", "--signal", "--kill-after"),
     "env": ("-u", "--unset", "-C", "--chdir", "-S", "--split-string"),
@@ -151,7 +152,8 @@ def unwrap(args, seen=None):
             else:
                 body = Field(" ".join(map(shlex.quote, texts(rest))))
             return [Field("su")] + login + [Field("-c"), body]
-        if name in ("timeout", "gtimeout", "chrt", "faketime", "chroot", "repeat") or name == "taskset" and not given & {"-c", "--cpu-list"}:
+        if name in ("timeout", "gtimeout", "chrt", "faketime", "chroot", "repeat") or (
+                name == "taskset" and not given & {"-c", "--cpu-list"}):
             rest = rest[1:]
         if name in FETCHED:
             call = [value for option, value in found if option in ("-c", "--call")]

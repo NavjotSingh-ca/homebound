@@ -25,6 +25,8 @@ READS_WITHOUT = {
     "branch": ((), ("-d", "-D", "-m", "-M", "-c", "-C", "-f", "-u", "--delete", "--move", "--force", "--unset-upstream")),
     "tag": ((), ("-d", "--delete", "-a", "-s", "-f", "-m")),
 }
+FILTERS = ("--tree-filter", "--index-filter", "--msg-filter", "--env-filter", "--parent-filter", "--commit-filter",
+           "--tag-name-filter")
 QUIET = {"tar": ("-O", "--to-stdout", "-t", "--list"), "unzip": ("-l", "-t", "-p", "-c", "-v", "-z", "-Z"),
          "zip": ("-c", "--test"), "gzip": ("-c", "-l", "-t", "--stdout", "--to-stdout", "--list", "--test")}
 
@@ -118,7 +120,11 @@ class Programs:
             return
         what, rest = rest[0].text, rest[1:]
         if what in self.git_aliases:
-            self.command_text(self.git_aliases[what], state)
+            body = self.git_aliases[what]
+            if body.startswith("!"):
+                self.command_text(Field(body[1:]), state)
+            elif body.split()[:1] not in ([], [what]):
+                self.run_git(args[: len(args) - len(rest) - 1] + [Field(word) for word in body.split()] + rest, state)
         if what == "difftool":
             for body in values(options(rest, "-x", "--extcmd")[0], "-x", "--extcmd"):
                 self.command_text(body, state)
@@ -140,8 +146,15 @@ class Programs:
         others = [git_at(value.part(0, len(re.sub(r"(?<=.)/?\.git/?$", "", value.text)) or None), here)
                   if isinstance(value, Field) and value.text.strip("/") != ".git" else value if isinstance(value, Mystery)
                   else git_at(Field("."), here) for option, value in places if option != "-C" and value]
-        for body in values(found, "-x", "--exec") if what == "rebase" else plain_args[1:2] if (what, first) == (
-                "submodule", "foreach") and len(plain_args) == 2 else ():
+        for body in values(found, "-x", "--exec") if what == "rebase" else ():
+            self.command_text(body, state)
+        if what == "submodule" and first == "foreach":
+            inner = [arg for arg in rest[texts.index("foreach") + 1 :] if plain(arg) not in ("--recursive", "--quiet", "-q")]
+            if len(inner) == 1:
+                self.command_text(inner[0], state)
+            elif inner:
+                self.launch(inner, state)
+        for body in values(options(rest, *FILTERS)[0], *FILTERS) if what == "filter-branch" else ():
             self.command_text(body, state)
         if what == "bisect" and first == "run":
             self.launch(rest[1:], state)
@@ -171,10 +184,10 @@ class Programs:
             self.git_in(spot, state, what)
 
     def git_setting(self, name, value):
-        """`git -c NAME=VALUE`. Notes an alias that runs a command, and gives the work tree that this sets."""
+        """`git -c NAME=VALUE`. Notes an alias, and gives the work tree that this sets."""
         name = name.lower()
-        if name.startswith("alias.") and value.startswith("!"):
-            self.git_aliases[name[6:]] = Field(value[1:])
+        if name.startswith("alias."):
+            self.git_aliases[name[6:]] = value
         return [("--work-tree", Field(value))] if name == "core.worktree" else []
 
     def git_in(self, here, state, what):
@@ -224,8 +237,9 @@ class Programs:
         if writes and has(found, "--global", "--system"):
             raise Refuse("This would change the git settings of the user or of the whole computer. Leave out --global "
                          "to change them for this project only.")
-        name, value = [plain(arg) or "" for arg in (rest[1:] if plain(rest[0] if rest else None) == "set" else rest)[:2] + [None, None]][:2]
-        self.git_setting(name, value)
+        pair = [plain(arg) or "" for arg in (rest[1:] if plain(rest[0] if rest else None) == "set" else rest)[:2]]
+        if len(pair) == 2:
+            self.git_setting(*pair)
         for file in values(found, "-f", "--file") if writes else ():
             self.change(git_at(file, here), state, core.FOLLOW, "write to")
         if writes and not has(found, "-f", "--file"):
@@ -621,6 +635,7 @@ class Programs:
                         for link in self.below_now(start, name or "*", state, without, only_links=True):
                             self.change(link, state, core.FOLLOW, verb)
 
-        self.on_each(args[at + 1 :], state, every_match)
+        self.on_each(args[at + 1 :], state, every_match,
+                     found and self.below(found[0], [name or "*" for name in found[1]], found[3]))
 
     run_fdfind = run_fd

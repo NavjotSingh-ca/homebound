@@ -932,7 +932,8 @@ class Shell(Programs, Tools, Values):
                 if trees or moves:
                     self.note_git(source, child, state)
         keeps_links = moves or trees or has(found, "-P", "-d", "--no-dereference", "--preserve")
-        if links or has(found, "-l", "-s", "--link", "--symbolic-link") or keeps_links and any(self.may_be_link(source, state) for source in sources):
+        if links or has(found, "-l", "-s", "--link", "--symbolic-link") or keeps_links and any(
+                self.may_be_link(source, state) for source in sources):
             globs = [i for i in to.active if to.text[i] in "*?["]
             folder = Field(to.text[: to.text.rfind("/", 0, min(globs)) + 1] or ".") if globs else to
             self.made.update(places or self.spots(folder, state))

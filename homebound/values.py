@@ -14,7 +14,7 @@ from .parts import NUMBER, Field, Mystery, Refuse, options, pattern
 from .syntax import Array, CannotRead, Pipe, Simple, Sub, Unknown
 
 NUMBERS = {"RANDOM", "SECONDS", "EPOCHSECONDS", "UID", "EUID", "PPID", "BASHPID"}
-FILTERS = {"sort", "uniq", "head", "tail", "cat", "tac", "shuf", "tee", "grep", "egrep", "fgrep"}  # print some of what they read
+FILTERS = {"sort", "uniq", "head", "tail", "cat", "tac", "shuf", "tee", "grep", "egrep", "fgrep"}  # print a part
 HIDDEN = (".git", ".claude", ".homebound.json")  # what `rg` and `fd` leave out, like all names with a dot
 DATE = {"F": "[0-9]*", "T": "[0-9]*", "R": "[0-9]*", "a": "*", "A": "*", "b": "*", "B": "*", "h": "*", "p": "*", "Z": "*",
         "%": "%"}
@@ -122,11 +122,13 @@ class Values:
         if isinstance(part, Array):
             return None
         if isinstance(part, Sub):
-            found = [Field("/dev/fd/63")] if part.sign == ">" else None if part.sign else self.output(part.script, state, "text" if part.quoted else "words")
+            found = [Field("/dev/fd/63")] if part.sign == ">" else None if part.sign else self.output(
+                part.script, state, "text" if part.quoted else "words")
             return None if found is None or not part.quoted and len(found) != 1 else frozenset(found)
         found = self.value(part.name, state)
         if part.name.endswith("[@]"):  # one of them; zsh counts from 1, so any
-            return found and part.op and frozenset(f.one_at_a_time() if f.has_glob() else f for all_of_it in found for f in all_of_it)
+            return found and part.op and frozenset(
+                field.one_at_a_time() if field.has_glob() else field for fields in found for field in fields)
         if part.op is None:
             return found
         if part.op in CASES or part.op in ("/", "//"):

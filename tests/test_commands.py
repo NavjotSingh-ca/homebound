@@ -1,5 +1,6 @@
 """What homebound says to real shell commands. Nothing here is ever run: homebound only reads the text."""
 
+import io
 import json
 import os
 import shutil
@@ -7,7 +8,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
+from homebound import __main__ as entry
 from homebound.__main__ import judge
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -613,6 +616,12 @@ class CommandTest(Project):
             with self.subTest(command=command):
                 self.assertIsNone(self.ask(command))
 
+    def test_an_output_that_is_a_link(self):
+        os.symlink("../new", self.app + "/out")
+        for command in ("strip -o out /usr/bin/env", "sometool -o out", "ln -s ../new o; sometool -o o"):
+            self.assertIsNotNone(self.ask(command), command)
+        self.assertIsNone(self.ask("cd ../other && sometool -o json"))
+
     def test_copies_over_guarded_files(self):
         os.makedirs(self.base + "/other/.git")
         open(self.base + "/other/.git/config", "w").close()
@@ -648,6 +657,28 @@ class CommandTest(Project):
         self.assertIsNotNone(self.ask("rm -rf build"))
 
 
+    def test_the_message_tells_a_way_out(self):
+        self.assertIn(":ro", self.ask("docker run -v ../other:/x alpine ls /x"))
+        self.assertIn("run `npm install` in", self.ask("npm --prefix ../other install"))
+        self.assertIn("also_allow", self.ask("cd ../other && make clean"))
+
+    def test_other_folders_that_are_allowed(self):
+        self.settings(also_allow=["../other"])
+        for command in ("npm --prefix ../other install", "make -C ../other clean", "docker run -v ../other:/x alpine rm -rf /x",
+                        "cd ../other && cargo build", "gcc a.c -o ../other/a", "black ../other"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.ask(command))
+
+    def test_huge_and_deep_commands(self):
+        self.assertIsNone(self.ask("echo " + "a" * 10**6))
+        self.assertIsNone(self.ask("cat > notes.txt <<'E'\n" + "rm -rf ~ $x `\n" * 70000 + "E"))
+        for command in ("cat > notes.txt <<'E'\n" + "x\n" * 500000 + "E\nrm -rf ../other", "$(" * 5000 + "rm -rf ../other" + ")" * 5000,
+                        "if a; then " * 300 + "rm -rf ../other;" + " fi;" * 300, "rm -rf " + "../" * 300000 + "x",
+                        "rm -rf " + "{a,b}" * 20, "sudo " * 100 + "rm -rf ../other"):
+            with self.subTest(command=command[:40]):
+                self.assertIsNotNone(self.ask(command))
+
+
 class FileToolTest(Project):
     def test_allowed(self):
         for path in ("src/a.py", "@APP/src/new/b.py", "@APP/latest/x.js", ".gitignore", ".claude/commands/x.md",
@@ -659,7 +690,7 @@ class FileToolTest(Project):
     def test_refused(self):
         for path in ("../x", "@APP-old/x", "@APP/../other/x", "shared/keep.txt", "build/up/x", "/etc/hosts",
                      self.home + "/.bashrc", ".git/config", ".git/hooks/pre-commit", ".claude/settings.json",
-                     ".CLAUDE/Settings.json", ".homebound.json", "/proc/self/cwd/x", "x\0y", "."):
+                     "~/x", " ~/x", ".CLAUDE/Settings.json", ".homebound.json", "/proc/self/cwd/x", "x\0y", "."):
             for tool in ("Write", "Edit", "NotebookEdit"):
                 with self.subTest(path=path, tool=tool):
                     self.assertIsNotNone(self.write(path, tool))
@@ -690,9 +721,28 @@ class HookTest(Project):
         self.assertEqual(self.run_hook(json.dumps({"tool_name": "Read", "tool_input": {}})).stdout, "")
 
     def test_a_fault_means_no(self):
-        for text in ("", "[]", "{", json.dumps({"tool_name": "Write", "tool_input": {}, "cwd": self.app})):
-            with self.subTest(text=text):
+        bash = {"tool_name": "Bash", "tool_input": {"command": "rm -rf build"}, "cwd": self.app}
+        for event in ("", "[]", "{", "null", "3", "[" * 100000, "\ufeff{}", {"tool_name": "Write", "tool_input": {}, "cwd": self.app},
+                      dict(bash, tool_name=["Bash"]), dict(bash, tool_name=None), dict(bash, tool_input="rm -rf build"),
+                      dict(bash, tool_input={"command": ["rm", "-rf", "build"]}), dict(bash, cwd=5), dict(bash, cwd="app"),
+                      dict(bash, cwd="\0")):
+            text = event if isinstance(event, str) else json.dumps(event)
+            with self.subTest(text=text[:80]):
                 self.assertIn('"deny"', self.run_hook(text).stdout)
+
+    def test_bytes_that_are_no_text(self):
+        event = b'{"tool_name":"Bash","tool_input":{"command":"rm -rf ../\xff"},"cwd":"%s"}' % self.app.encode()
+        for data in (event, b"\xff\xfe"):
+            result = subprocess.run([sys.executable, ROOT + "/bin/homebound", "hook"], input=data, capture_output=True,
+                                    env=dict(os.environ, **self.environment))
+            self.assertIn(b'"deny"', result.stdout)
+
+    def test_too_slow_means_no(self):
+        event = {"tool_name": "Bash", "tool_input": {"command": "rm " + "a " * 200000}, "cwd": self.app}
+        with mock.patch.object(entry, "PATIENCE", 0.2), mock.patch("sys.stdin", io.StringIO(json.dumps(event))), mock.patch(
+                "sys.stdout", new_callable=io.StringIO) as said:
+            entry.hook()
+        self.assertIn("in 0 seconds", said.getvalue())
 
 
 if __name__ == "__main__":
