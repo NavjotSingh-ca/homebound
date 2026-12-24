@@ -16,7 +16,7 @@ from .find import ACTIONS, File, Tests, file_at, files_below
 from .parts import NUMBER, Field, Known, Mystery, Refuse, fill, in_folder, options, pattern, with_arguments
 from .programs import Programs, has
 from .syntax import Array, CannotRead, Pipe, Simple, Sub, Text, Unknown, Var, Word, read
-from .tools import STEERS, Tools
+from .tools import Tools
 from .values import Values, numbers
 from .wrappers import FOUND, plain_name, unwrap
 
@@ -436,17 +436,22 @@ class Shell(Programs, Tools, Values):
                 if redirect.op in (">", ">>", ">|"):
                     targets = self.expand(redirect.target, state)
                     self.note_script(targets[0] if len(targets) == 1 else [], self.input(node, state), state)
-        # `GIT_DIR=x git ...` sets it for this command alone.
-        gits = [pair for pair in node.sets if pair[0] in STEERS]
-        after, state = state, state.copy() if gits else state
-        for name, word in gits:
+        # `A=x command` sets A for this command alone.
+        before, state = state.values, state.copy() if node.sets else state
+        for name, word in node.sets:
             self.assign(state, name, word)
         for way in itertools.product(*ways):
             args = [field for fields in way for field in fields]
             ends = self.launch(args, state) if args else (state, state)
             good.append(ends[0])
             bad.append(ends[1])
-        return (after, after) if gits else (join(*good), join(*bad))
+        ends = join(*good), join(*bad)
+        for end in ends if node.sets else ():
+            for name in {name + tail for name, _ in node.sets for tail in ("", "[@]")} if end else ():
+                dict.pop(end.values, name, None)
+                if name in before:
+                    dict.__setitem__(end.values, name, before[name])
+        return ends
 
     def assign(self, state, name, word):
         found, part = None, word.parts[-1] if word is not None and word.parts else None
@@ -516,6 +521,8 @@ class Shell(Programs, Tools, Values):
         args = unwrap(args, found)
         for target in found["writes"]:
             self.change(target, state, core.FOLLOW, "write to")
+        for target in found["projects"]:
+            self.touches(target, state, "prepare the project in")
         if not args:
             return state, state
         if found["folders"] or found["sets"]:
@@ -553,9 +560,9 @@ class Shell(Programs, Tools, Values):
         if action is None:
             text = self.script_in(Field(name), state) if "/" in name else None
             if text is not None:
-                self.run_script_text(text, [Field(name)] + args, state)
+                self.follow_script(text, [Field(name)] + args, state)
                 return state, state
-            action = lambda args, state: self.run_tool(plain_name(name), args, state)
+            action = lambda args, state: self.any_program(plain_name(name), args, state)
         try:
             return action(args, state) or (state, state)
         except Refuse as reason:
@@ -657,14 +664,17 @@ class Shell(Programs, Tools, Values):
                     None if arg.has_glob() else frozenset([Field(text)]))
             else:
                 continue
-            new.values[name.rstrip("+")] = None if name.endswith("+") else value
+            new.values[re.split(r"[\[+]", name)[0]] = None if name.endswith(("+", "]")) else value
         return new, new
 
     run_local = run_declare = run_typeset = run_readonly = run_export
 
     def run_read(self, args, state):
-        new, names = state.copy(), [arg.text for arg in options(args, "-d", "-n", "-N", "-p", "-t", "-u", "-a", "-i")[1]
-                                    if isinstance(arg, Field)]
+        found, rest = options(args, "-d", "-n", "-N", "-p", "-t", "-u", "-a", "-A", "-i")
+        new, names = state.copy(), [arg.text for arg in rest if isinstance(arg, Field)]
+        for name, value in found:
+            if name in ("-a", "-A") and isinstance(value, Field):  # a whole array
+                new.values[value.text] = None
         for name in names + ["REPLY"]:
             new.values[name] = None
         ended = new.copy()  # after the last line the variable is empty
@@ -676,7 +686,7 @@ class Shell(Programs, Tools, Values):
     def run_unset(self, args, state):
         new = state.copy()
         for arg in args:
-            new.values[arg.text if isinstance(arg, Field) else arg.source] = None
+            new.values[(arg.text if isinstance(arg, Field) else arg.source).split("[")[0]] = None
         return new, new
 
     run_mapfile = run_readarray = run_getopts = run_unset
@@ -689,8 +699,11 @@ class Shell(Programs, Tools, Values):
         return new, new
 
     def run_set(self, args, state):
-        given = args[args.index(Field("--")) + 1 :] if Field("--") in args else None
-        if given is not None:
+        given = list(args)
+        while given and isinstance(given[0], Field) and re.match(r"[-+].", given[0].text) and given[0].text != "--":
+            given = given[2 if re.fullmatch(r"[-+]\w*o", given[0].text) else 1 :]
+        if given:
+            given = given[1:] if given[0] == Field("--") else given
             new = with_arguments(state.copy(), [Mystery("$0")] + given)
             return new, new
 
@@ -743,7 +756,10 @@ class Shell(Programs, Tools, Values):
                 self.command_text(text, state)
 
     run_sh = run_zsh = run_dash = run_ksh = run_ash = run_fish = run_csh = run_tcsh = run_bash
-    run_source = run_bash
+
+    def run_source(self, args, state):
+        text = self.script_in(args[0], state) if args else None
+        return self.nested(text.text, state) if isinstance(text, Field) else self.run_bash(args, state)
 
     def run_at(self, args, state):
         return self.run_bash([], state)
@@ -839,7 +855,7 @@ class Shell(Programs, Tools, Values):
         found, rest = options(args, "-e", "-f", "-l", "--expression", "--file", "--line-length")
         self.sed_script([value for name, value in found if name in ("-e", "--expression") and value]
                         or ([] if has(found, "-f", "--file") else rest[:1]), state)
-        if not any(name.startswith(("-i", "-I")) or name == "--in-place" for name, _ in found):
+        if not any(name.startswith(("-i", "-I", "--in")) for name, _ in found):
             return
         rest = [arg for arg in rest if isinstance(arg, Mystery) or arg.text]  # `sed -i ''` on a Mac
         if not has(found, "-e", "-f", "--expression", "--file"):
@@ -958,6 +974,10 @@ class Shell(Programs, Tools, Values):
             except core.Unclear:
                 raise unknown_target(source, "copy")
             for at, folders, files in os.walk(top):
+                if not self.made and not any(os.path.isdir(os.path.join(base, to.text, os.path.relpath(at, top)))
+                                             for base in self.folders(to.text, state)):
+                    folders[:] = []  # not there yet, so no link stands in it
+                    continue
                 for name in folders + files:
                     count += 1
                     if count > 200000:
@@ -1185,7 +1205,7 @@ class Shell(Programs, Tools, Values):
                  "touch": "change", "chmod": "change", "chown": "change", "chgrp": "change", "tee": "write to"}
         verbs.update({name: "delete" for name in ("rimraf", "trash", "trash-put", "del-cli")})
         verbs.update({name: "replace" for name in ("gzip", "gunzip", "bzip2", "bunzip2", "xz", "unxz", "zstd")})
-        inline = name == "sed" and any(option.startswith(("-i", "-I", "--in-place")) for option, _ in found)
+        inline = name == "sed" and any(option.startswith(("-i", "-I", "--in")) for option, _ in found)
         inline = inline or name in ("perl", "ruby") and any(
             isinstance(a, Field) and re.match(r"-[0-9acdlnpswtTuUWX]*i", a.text) for a in plain)
         if name in verbs or inline:

@@ -1800,3 +1800,600 @@ find . -name '*.gz' -exec gunzip -k {} +
 find . -name '*.zip' -exec unzip -o {} -d build \;
 find packages -name package.json -execdir rm -rf node_modules \;
 find . -name x -exec git add {} +
+files=(src/a.py notes.txt); for f in "${files[@]}"; do cp "$f" build/; done
+files=(build/a build/b); rm -f "${files[@]}"
+files=(build/a build/b); for f in "${files[@]}"; do rm -f "$f"; done
+dirs=(build node_modules); for d in ${dirs[@]}; do rm -rf "$d"; done
+args=(--verbose --tb=short); pytest "${args[@]}"
+args=(-a --delete); rsync "${args[@]}" src/ build/
+for f in *.txt; do mv "$f" "${f// /_}"; done
+for f in *.txt; do mv "$f" "${f/notes/note}"; done
+for f in src/*.jpeg; do mv "$f" "${f/.jpeg/.jpg}"; done
+for f in src/*.py; do mv "$f" "${f,,}"; done
+for f in *.JPG; do mv "$f" "$(echo "$f" | tr A-Z a-z)"; done
+for f in *.txt; do mv "$f" "$(echo "$f" | sed 's/ /_/g')"; done
+f=src/a.py; cp "$f" "$f.bak"; sed -i 's/a/b/' "$f"; diff "$f" "$f.bak"; mv "$f.bak" "$f"
+f=src/a.py; base=${f##*/}; name=${base%.*}; ext=${base##*.}; cp "$f" "build/$name-copy.$ext"
+name="My File"; slug=${name// /-}; mkdir -p "src/$slug"
+name="MyFile"; mkdir -p "src/${name,,}"
+name=foo; mkdir -p "src/${name^}"; touch "src/${name^}/index.ts"
+v=1.2.3; major=${v%%.*}; mkdir -p "build/v$major"
+i=0; for f in src/*; do cp "$f" "build/$i"; i=$((i+1)); done
+n=5; for i in $(seq 1 $n); do touch "build/f$i"; done
+for i in $(seq 1 5); do printf "%03d\n" $i > "build/$(printf "%03d" $i).txt"; done
+ts=$(date +%Y%m%d_%H%M%S); mkdir -p "build/$ts" && cp notes.txt "build/$ts/"
+ts=$(date '+%Y-%m-%dT%H:%M'); echo x > "build/log-$ts.txt"
+OUT=build/out; mkdir -p "$OUT"; echo 1 > "$OUT/a"; echo 2 > "$OUT/b"; ls "$OUT"
+DIR="$(cd "$(dirname "$0")" && pwd)"; echo $DIR
+cd "$(dirname "$(realpath src/a.py)")" && ls
+rm -rf "$(realpath build)"
+rm -rf "$(readlink -f build)/x"
+cp notes.txt "$(realpath src)/"
+tmpdir=$(mktemp -d) && cd "$tmpdir" && git init -q && echo x > a && git add . && git commit -qm x && cd - && rm -rf "$tmpdir"
+tmp=$(mktemp -d); trap "rm -rf $tmp" EXIT; cp -r src "$tmp/"
+tmp=$(mktemp -d -t foo-XXXX); echo x > $tmp/a; cat $tmp/a; rm -r $tmp
+T=$(mktemp /tmp/x.XXXXXX.json); curl -s https://x > $T; jq . $T; rm $T
+jq '.version="2"' package.json > package.json.tmp && mv package.json.tmp package.json
+jq '.version="2"' package.json | sponge package.json
+python3 - <<'EOF'⏎import re⏎p='src/a.py'⏎s=open(p).read()⏎open(p,'w').write(s.replace('a','b'))⏎EOF
+python3 - <<'EOF'⏎import json, pathlib⏎p = pathlib.Path("package.json")⏎d = json.loads(p.read_text())⏎d["version"] = "2.0.0"⏎p.write_text(json.dumps(d, indent=2) + "\n")⏎EOF
+python3 -c "import json;d=json.load(open('package.json'));print(d['version'])"
+python3 -c "open('src/x.txt','w').write('hi')"
+python3 -c "import os; os.makedirs('build/x', exist_ok=True)"
+python3 -c "import shutil; shutil.rmtree('build', ignore_errors=True)"
+python3 -c "import subprocess; subprocess.run(['ls','-la'])"
+python3 -c "import sys; sys.path.insert(0, '../other'); import keep"
+python3 -c "print(open('../other/keep.txt').read())"
+python3 -c "import os; print(os.listdir('..'))"
+node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json'));p.type='module';fs.writeFileSync('package.json',JSON.stringify(p,null,2))"
+node -e "console.log(require('../other/package.json').version)"
+node -p "require('./package.json').version"
+node --input-type=module -e "import x from './src/x.mjs'; console.log(x)"
+node <<'EOF'⏎const a = require('./src/a');⏎console.log(a('rm -rf ../x'));⏎EOF
+ruby -e 'puts File.read("../other/keep.txt")'
+perl -e 'print "rm -rf ../other\n"'
+awk -F, '$3 > 100 {print $1}' data.csv > build/big.csv
+awk '{print > "build/" $1 ".txt"}' notes.txt
+awk 'NR>1 {s+=$2} END {print s/NR}' ../other/keep.txt
+awk '/start/,/end/' src/a.py > /tmp/part
+sed -n '10,20p' ../other/keep.txt
+sed -n '/foo/w build/foo.txt' src/a.py
+sed 's/foo/bar/w build/changes.txt' src/a.py
+sed -e 's/a/b/' -e 's/c/d/' ../other/keep.txt > src/x
+sed -E 's#(https?)://#\1:\\/\\/#g' src/a.py
+sed '/^$/d; s/ *$//' notes.txt
+gcc -O2 -Wall -o build/x src/x.c -lm && ./build/x
+gcc -c src/x.c -o build/x.o -I../include -L../lib
+g++ -std=c++20 src/*.cpp -o app
+clang -fsanitize=address,undefined -g x.c -o x
+clang-format -i src/*.cpp
+rustc src/main.rs -o build/main
+rustc --edition 2021 --test a.rs && ./a
+go build ./... && go vet ./... && go test ./...
+go test -coverprofile=cover.out ./... && go tool cover -html=cover.out -o cover.html
+cd ../other && go vet ./...
+cd ../other && go list -m all
+cargo build --target-dir /tmp/target
+cargo metadata --manifest-path ../other/Cargo.toml --format-version 1
+cargo tree --manifest-path ../other/Cargo.toml
+cargo test --manifest-path crates/x/Cargo.toml
+npm --prefix ../other ls
+npm --prefix ../other run build --dry-run
+npm --prefix web run build
+npm -C web test
+npm ls --prefix ../other --depth=0
+npm outdated --prefix ../other
+npm install -g typescript
+npm pack ../other
+npm install ../other
+npm install --save-dev file:../other
+pnpm -C apps/web build
+pnpm --dir apps/web test
+pnpm -C ../other list
+pnpm --filter ./apps/web... build
+yarn --cwd web build
+yarn --cwd ../other why react
+yarn workspace web add react
+make -C src all
+make -C ../other -n clean
+make -j$(nproc) test
+make -f build/Makefile all
+make -f ../common.mk lint
+make -C "$DIR" test
+for d in a b; do make -C $d; done
+for d in packages/*/; do (cd "$d" && npm ci && npm test) || exit 1; done
+for d in packages/*; do npm --prefix "$d" install; done
+for d in */; do echo "== $d"; make -C "$d" test; done
+find . -name package.json -not -path '*/node_modules/*' -execdir npm ci \;
+find . -name go.mod -execdir go mod tidy \;
+cd apps/web; npm run build; cd ../..; npm test
+cd apps/web && npm run build; cd - && npm test
+pushd apps/web; npm install; popd; npm install
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j8
+cmake -B build -G Ninja -DCMAKE_INSTALL_PREFIX=/usr/local
+cmake --install build --prefix ./dist
+cmake --build build --target test
+mkdir -p build && cd build && cmake .. && make -j8
+cd build && cmake -DCMAKE_BUILD_TYPE=Debug .. && ctest --output-on-failure
+cmake -E copy src/a.py build/a.py
+ninja -C out/Release chrome
+meson setup build && meson compile -C build && meson test -C build
+bazel build //... && bazel test //...
+gradle -p app build
+./gradlew :app:assembleDebug
+mvn -q -f pom.xml package
+mvn -pl core -am install -DskipTests
+mvn -f ../other/pom.xml dependency:tree
+terraform -chdir=infra plan -out=tf.plan
+terraform -chdir=../other plan
+terraform -chdir=infra apply tf.plan
+docker run --rm -v "$PWD/data":/data -v pgdata:/var/lib/pg postgres:16
+docker run --rm -v ./src:/src:ro -v ../other:/other:ro alpine ls /other
+docker run --rm -v ~/.aws:/root/.aws:ro amazon/aws-cli s3 ls
+docker run -v /var/run/docker.sock:/var/run/docker.sock x
+docker run --mount type=bind,src=/etc/hosts,dst=/etc/hosts,readonly alpine cat /etc/hosts
+docker run --mount type=volume,src=data,dst=/data alpine ls
+docker run --mount type=tmpfs,dst=/x alpine ls
+docker run -v /data alpine ls /data
+docker run --rm -v /tmp/x:/x alpine touch /x/y
+docker run --rm -u $(id -u):$(id -g) -v $(pwd):/app -w /app composer install
+docker run -e A=../x --name web -p 80:80 nginx:latest
+docker compose -f ../other/docker-compose.yml ps
+docker compose run --rm -v ./x:/x web ls
+docker build -f ../other/Dockerfile -t x ../other
+docker buildx build --output type=local,dest=build .
+docker build -o type=registry .
+docker cp web:/app/x - | tar t
+podman build --iidfile build/iid .
+kubectl get pods -o yaml > /tmp/pods.yaml
+kubectl get pods -o jsonpath='{.items[*].metadata.name}'
+kubectl cp ns/pod:/tmp/x ./x
+kubectl cp ./x ns/pod:/tmp/x
+aws s3 cp s3://b/x .
+aws s3 cp ../other/x s3://b/x
+aws s3 ls --output json
+aws s3 sync build s3://b --delete
+gcloud run services list --format json
+az account show --output table
+pip install -r ../other/requirements.txt
+pip install -e ../other
+pip install -t build/python requests
+pip list -o
+python3 -m venv .venv && . .venv/bin/activate && pip install -r requirements.txt
+python -m black . && python -m isort . && python -m ruff check --fix .
+black . --config ../pyproject.toml
+black --check ../other
+ruff check ../other
+ruff check . --fix
+prettier --check ../other
+npx prettier --write "src/**/*.{ts,tsx}" --config ../.prettierrc
+npx eslint --fix . -c ../eslint.config.js
+npx eslint ../other
+npx tsc -p . --outDir dist
+npx tsc --noEmit -p ../other
+npx tsc -b packages/a packages/b
+npx esbuild src/a.ts --bundle --outfile=dist/a.js
+npx vite build --outDir dist
+npx tailwindcss -i ./src/in.css -o ./dist/out.css --minify
+npx sass src/a.scss dist/a.css
+npx webpack --config ../webpack.config.js -o dist
+npx playwright test --output=test-results
+npx jest --coverage --coverageDirectory=cov
+npx degit x/y sub
+npx create-vite app --template react
+ffmpeg -i ../a.mov b.mp4
+ffmpeg -y -i a.mov -vf scale=640:-1 -c:v libx264 out.mp4 2>/dev/null
+ffmpeg -i ../a.mov
+ffmpeg -i a.mov -f null -
+for f in *.wav; do ffmpeg -i "$f" "${f%.wav}.mp3"; done
+convert ../logo.png -resize 32x32 favicon.ico
+magick identify ../logo.png
+magick ../logo.png -resize 50% small.png
+identify ../logo.png
+pandoc ../doc.md -o doc.pdf
+pandoc -s README.md -o /tmp/r.html
+qpdf --empty --pages ../a.pdf 1-3 -- out.pdf
+openssl req -x509 -newkey rsa:2048 -nodes -keyout key.pem -out cert.pem -days 365 -subj /CN=localhost
+openssl x509 -in ../cert.pem -text -noout
+ssh-keygen -t ed25519 -f ./id_test -N ''
+ssh-keygen -lf ~/.ssh/id_ed25519.pub
+gpg --verify ../x.sig x
+gpg -o x.tar -d x.tar.gpg
+pg_dump -h localhost -U x -f backup.sql db
+sqlite3 ../other/db.sqlite 'select count(*) from x'
+sqlite3 dev.db < schema.sql
+yt-dlp -o '%(title)s.%(ext)s' https://x
+yt-dlp -x --audio-format mp3 -o "audio/%(id)s.%(ext)s" https://x
+pytest --junitxml=build/junit.xml -o log_cli=true
+pytest ../other/tests -k x
+coverage html -d build/cov
+sphinx-build -b html docs build/docs
+mkdocs build -d site
+hugo -s site -d ../public
+helm template chart --output-dir build/helm
+protoc -I../proto --go_out=. --go_opt=paths=source_relative ../proto/a.proto
+protoc --python_out=gen a.proto
+tar -C src -cf - . | tar -C build -xf -
+tar cf - -C ../other . | tar xf - -C src
+cpio -idm < a.cpio
+ar x ../lib.a
+jar xf ../a.jar
+unrar x a.rar src/
+ps -o pid,comm -p 1
+ls -o ../other
+grep -o '../foo' src/a.py
+grep -rn -o "../[a-z]*" src | sort -u
+nm -o ../lib.a
+od -c ../other/keep.txt | head
+mount | grep x
+ssh -o StrictHostKeyChecking=no h ls
+ssh -o "ProxyCommand=ssh -W %h:%p b" h
+curl -o build/x --create-dirs https://x
+git -c core.pager=cat log -3
+git -c user.name=x -c user.email=y commit -m z
+git -c core.editor=true rebase --continue
+git config alias.st 'status -sb'
+git config alias.last '!git log -1'
+git -c alias.x='!git status' x
+GIT_DIR=$PWD/.git git status
+env GIT_SEQUENCE_EDITOR=: git rebase -i HEAD~3
+git apply --directory=src x.patch
+git apply --check ../x.patch
+git apply ../x.patch
+git am ../0001-x.patch
+git format-patch -1 -o build
+git difftool -y -x 'diff -u' HEAD~1
+git submodule add https://x/y vendor/y
+git worktree add /tmp/wt -b x && cd /tmp/wt && npm ci && npm test; cd - && git worktree remove --force /tmp/wt
+alias ll='ls -la'; ll
+alias rm='rm -i'; ls
+alias python=python3; python --version
+unalias -a; rm -rf build
+env -C src ls
+env -C src rm -f a.py
+env -S 'node --version'
+sudo -D src ls
+npm --prefix web exec -- rimraf dist
+pnpm -C apps/web exec rimraf dist
+uv --directory src run pytest
+uv run --directory src pytest
+poetry -C src run pytest
+chroot /mnt ls
+nix-shell -p jq --run 'jq . package.json'
+nix develop -c make test
+ssh-agent bash -c 'ssh-add ~/.ssh/id && git fetch'
+screen -dmS srv npm start
+nohup npm start > /tmp/x.log 2>&1 &
+( npm start & echo $! > /tmp/pid ); sleep 3; curl localhost:3000; kill $(cat /tmp/pid)
+kill $(lsof -t -i:3000) 2>/dev/null; npm start &
+exec 3>&1; ls >&3
+exec 2>&1; ls
+exec > >(tee build/log) 2>&1; ls
+{ echo a; echo b; } > build/x 2>&1
+cat a b > c; sort -u c -o c
+comm -13 <(sort a) <(sort b) > new.txt
+diff <(cd src && ls) <(cd ../other && ls)
+while IFS= read -r line; do echo "$line" >> build/out.txt; done < notes.txt
+cat list.txt | while read -r f; do cp "../other/$f" src/; done
+grep -l foo src/* | while read -r f; do sed -i 's/foo/bar/' "$f"; done
+ls src/*.py | sed 's/\.py$//' | while read -r m; do echo "$m"; done
+find src -name '*.py' | while read -r f; do d=$(dirname "$f"); mkdir -p "build/$d"; cp "$f" "build/$f"; done
+find . -name '*.orig' -print0 | xargs -0 -r rm --
+find . -name '*.tmp' -mmin +60 -delete -print
+find build -mindepth 1 -delete
+find . -type d -name dist -not -path '*/node_modules/*' -prune -exec rm -rf {} \;
+find node_modules -type l -exec rm {} +
+find . -maxdepth 1 -name '*.log' -type f -exec mv -t build {} +
+git diff --name-only | xargs prettier --write
+git diff --name-only --diff-filter=ACM | grep '\.py$' | xargs -r black
+git ls-files '*.py' | xargs black
+echo "a b c" | xargs -n1 -I{} mkdir -p src/{}
+seq 1 10 | xargs -P4 -I{} sh -c 'echo {} > build/{}.txt'
+printf '%s\0' src/*.py | xargs -0 wc -l
+rm -rf build/ dist/ *.egg-info .pytest_cache .mypy_cache
+rm -rf .venv venv env
+rm -rf .next .turbo .nuxt out coverage .nyc_output
+rm -rf "${PWD:?}/build"
+rm -rf "${BUILD:-build}"
+rm -rf -- "${BUILD:=build}"
+[ -d build ] && rm -r build || true
+[[ -d build ]] || mkdir build; cd build && rm -rf ./*
+cd build && rm -rf ./* && cd ..
+test -f x && rm x; test -d y && rmdir y
+if [[ "$OSTYPE" == darwin* ]]; then sed -i '' 's/a/b/' src/a.py; else sed -i 's/a/b/' src/a.py; fi
+case "$(uname -s)" in Darwin) o=mac;; Linux) o=linux;; *) exit 1;; esac; mkdir -p "build/$o"
+set -euo pipefail; cd src; for f in *.py; do python -m py_compile "$f"; done
+set -x; rm -rf build; set +x
+function build() { local out="$1"; mkdir -p "$out"; cp src/a.py "$out/"; }; build build/x
+log() { echo "[$(date +%T)] $*" >> build/log.txt; }; log start; log stop
+cleanup() { rm -rf "$TMP"; }; TMP=$(mktemp -d); trap cleanup EXIT; ls "$TMP"
+cat > build/run.sh <<'EOF'⏎#!/bin/bash⏎set -e⏎cd "$(dirname "$0")/.."⏎rm -rf dist⏎mkdir dist⏎EOF⏎chmod +x build/run.sh && ./build/run.sh
+cat > /tmp/t.py <<'EOF'⏎import os⏎print(os.getcwd())⏎open("/tmp/out.txt","w").write("x")⏎EOF⏎python3 /tmp/t.py && rm /tmp/t.py
+cat > x.sh <<EOF⏎echo $USER⏎EOF⏎bash x.sh
+tee build/a.conf > /dev/null <<'EOF'⏎a=1⏎EOF
+printf '#!/bin/sh\nexec node "$@"\n' > build/n && chmod +x build/n && build/n -v
+echo "export A=1" > .env.sh && . ./.env.sh
+cp -r ../other/{keep.txt,b} src/
+cp -r ../other/src/{a,b}.ts src/lib/
+cp ../other/{a,b}{1,2}.txt src/
+mkdir -p src/{a,b,c}/{x,y}
+mkdir -p src/{components/{ui,forms},lib,hooks}
+touch src/{a,b}/{index,types}.ts
+mv src/{a.py,b.py}
+rm -f src/{a,b}/{index,types}.js
+rm -rf {packages,apps}/*/{dist,node_modules}
+rm -rf packages/*/{dist,.turbo}
+ln -sf ../../.husky/pre-commit src/pre-commit
+ln -s "$(pwd)/src" build/src
+ln -s /usr/bin/python3 build/python
+install -Dm644 a.conf build/etc/a.conf
+rsync -av --exclude node_modules --exclude .git ../other/ src/vendor/
+rsync -a --delete --exclude .git src/ build/
+dd if=/dev/urandom of=build/r bs=1M count=1 status=none
+truncate -s 1M build/z
+split -b 10M big.bin build/part_
+gzip -k build/x.json; gunzip build/x.json.gz
+zip -qr build/x.zip src && unzip -qo build/x.zip -d /tmp/x
+crontab -l | grep x
+systemctl status nginx
+sudo systemctl restart nginx
+npm --prefix ../other ls --depth=0
+npm --prefix ../other outdated || true
+npm --prefix ../other audit --json > audit.json
+npm --prefix ../other view . version
+npm --prefix ../other config list
+cd ../other && npm outdated
+cd ../other && npm audit
+cd ../other && npm pack --dry-run
+cd ../other && cat package.json | jq .scripts
+cd ../other && pnpm list -r && cd -
+cd ../other && cargo tree | head
+cd ../other && cargo metadata --no-deps
+cd ../other && go list ./... && go mod graph
+cd ../other && go env GOPATH
+cd ../other && make -n
+cd ../other && make -n clean
+cd ../other && make --dry-run all
+cd ../other && terraform show -json
+cd ../other && terraform state list
+cd ../other && terraform fmt -check
+cd ../other && poetry show --tree
+cd ../other && uv pip list
+cd ../other && uv tree
+cd ../other && bundle list
+cd ../other && gradle dependencies
+cd ../other && ./gradlew tasks
+cd ../other && mvn dependency:tree
+cd ../other && composer show
+cd ../other && npx tsc --noEmit
+cd ../other && npx tsc --version
+cd ../other && docker compose ps
+cd ../other && docker compose logs --tail 50
+cd ../other && kubectl get pods -o wide
+cd ../other && helm get values x -o yaml
+cd ../other && gh pr list
+cd ../other && jq . a.json
+cd ../other && sqlite3 db .tables
+cd ../other && sqlite3 -readonly db 'select * from x limit 1'
+cd ../other && python3 -c 'import x; print(x.y)'
+cd ../other && python3 -m json.tool a.json
+cd ../other && node -p 'require("./package.json").version'
+cd ../other && black --check .
+cd ../other && black --diff .
+cd ../other && ruff check .
+cd ../other && npx eslint .
+cd ../other && npx prettier --check .
+cd ../other && gofmt -l .
+cd ../other && git log --oneline | head; git status
+cd ../other && git diff main...HEAD --stat
+cd ../other && git branch --contains abc
+cd ../other && git branch --list 'feat/*'
+cd ../other && git symbolic-ref --short HEAD
+cd ../other && git ls-files | wc -l
+cd ../other && git show HEAD~1:a > /tmp/a
+cd ../other && git diff > /tmp/x.patch && cd - && git apply /tmp/x.patch
+cd ../other && git stash list
+cd ../other && git blame a | head
+cd ../other && git cherry -v main
+cd ../other && git rev-parse HEAD
+cd ../other && git for-each-ref
+cd ../other && git shortlog -sn
+cd ../other && git grep -n foo
+cd ../other && find . -name '*.ts' | head
+cd ../other && rg -l foo
+cd ../other && tar cf - . | (cd @APP/src && tar xf -)
+cd ../other && zip -r @APP/build/x.zip .
+cd ../other && cp a b @APP/src/
+cd ../other && ls && cd @APP && npm test
+cd .. && ls && cd app && npm run build
+cd .. && du -sh * | sort -h
+(cd ../other && git rev-parse HEAD) > build/other-sha
+(cd ../other && tar cf - src) | tar xf - -C src
+make -C ../other -n
+make -C ../other --question
+ls ../other/node_modules/.bin
+cat ../other/{a,b}
+diff -r src ../other/src
+diff <(git show HEAD:a) ../other/a
+grep -rn foo ../other --include='*.py'
+rg foo ../other -g '!node_modules'
+head -50 ../other/a.log
+wc -l ../other/*.py
+file ../other/*
+stat ../other/a
+sha256sum ../other/a
+sort ../other/a > src/a.sorted
+awk -F'\t' '{print $2}' ../other/a.tsv | sort -u > src/b
+awk '$1 > "a" {print}' ../other/x
+sed -n '1,5p' ../other/a
+sed 's/w x/y/' ../other/a
+sed -e '/^#/d' ../other/a
+sed 's|/usr/w |/opt/|' ../other/a
+sed 's/a/w ..b/' a
+perl -ne 'print if /open/' ../other/a
+perl -pe 's/a/b/' ../other/a > src/a
+perl -0777 -ne 'print $1 while /x(.*?)y/gs' ../other/a
+python3 ../other/script.py --help
+python3 ../other/script.py --input ../other/a --output src/a
+node ../other/tool.js src -o dist
+bash ../other/check.sh
+../other/bin/tool --config ../other/c.yml --out build/x
+unzip -p ../other/a.zip x > src/x
+tar xzf ../other/a.tgz -C src --strip-components=1
+tar tzf ../other/a.tgz | head
+rsync -a ../other/src/ src/
+rsync -an ../other/ ../third/
+cp -r ../other/src src/other
+cp -r ~/.config/x/template src/x
+cp ~/.npmrc .npmrc
+cp /etc/ssl/openssl.cnf build/
+cat ~/.zshrc | grep alias
+cat ~/.ssh/config
+ls -la ~/Library/Logs
+tail -f ~/Library/Logs/x.log
+open ../other
+code ../other
+ffprobe ../a.mov
+ffmpeg -i ../a.mov -vf fps=1 build/f%03d.png
+ffmpeg -ss 1 -i ../a.mov -frames:v 1 -y /tmp/f.png
+ffmpeg -i ../a.mov -t 1 -an -c:v libx264 build/out.mp4 -y
+convert ../a.png ../b.png +append build/c.png
+magick compare -metric AE ../a.png ../b.png null:
+convert ../a.png -format '%wx%h' info:
+pandoc ../a.md -t plain
+pdftotext ../a.pdf - | head
+pdftotext ../a.pdf build/a.txt
+qpdf --check ../a.pdf
+openssl x509 -in ../c.pem -noout -dates
+openssl s_client -connect x:443 </dev/null
+gpg --import ../k.asc
+ssh -i ../k.pem u@h ls
+scp -i ../k.pem u@h:/x build/
+ssh-keygen -y -f ../k.pem
+sqlite3 ../other/db .schema
+sqlite3 ../other/db "select replace(a,'x','y') from t"
+sqlite3 -header -csv ../other/db 'select 1' > build/a.csv
+docker run --rm -v "$PWD:/src" -v "$PWD/../other:/other:ro" -w /src node:20 npm test
+docker run --rm -v "$(pwd)/data:/data" -e X=/etc postgres psql -c 'select 1'
+docker run --rm -v "${PWD}/a:/a" -v b:/b img
+docker run -p 127.0.0.1:80:80 -v /etc/localtime:/etc/localtime:ro img
+docker run --rm --mount type=bind,source="$(pwd)",target=/app img
+docker compose --project-directory . up -d
+docker compose exec -T web tar cf - /x | tar xf - -C build
+docker inspect -f '{{.State}}' x
+docker logs --since 5m x > build/x.log
+docker cp x:/a build/a
+docker volume create -o type=tmpfs x
+kubectl get cm x -o yaml > build/cm.yaml
+kubectl cp x:/a build/a
+helm template . -f ../values.yaml > build/x.yaml
+aws s3 cp ../other/a s3://b/
+aws ec2 describe-instances --output table
+gcloud compute ssh x --command 'ls'
+terraform -chdir=../other output -json
+terraform -chdir=../other validate
+terraform -chdir=infra apply -auto-approve
+ansible-playbook -i ../hosts site.yml
+cargo run --manifest-path tools/x/Cargo.toml -- ../other/a
+cargo build --manifest-path ./Cargo.toml --target-dir build/target
+cargo install --git https://x/y
+cargo +nightly fmt
+go run ./cmd/x ../other/a
+go build -C sub -o ../bin/x .
+go test ./... -run X -count=1 -coverprofile=c.out
+go install ./...
+pip download x -d build/wheels
+pip wheel . -w build/wheels
+pip install ../other
+uv pip install -r ../other/requirements.txt
+uv run python ../other/x.py
+uv run --with rich python -c 'print(1)'
+uv run --project . pytest
+poetry run python x.py ../other
+mkdir -p build && cmake -S ../other -B build
+cmake -E echo hi
+gcc -I.. -include ../x.h a.c -o a
+gcc -shared -fPIC -o lib.so a.c -Wl,-rpath,../lib
+g++ -print-search-dirs
+clang -### a.c
+ld --version
+ar t ../lib.a
+nm -D ../lib.so
+strip build/a -o build/b
+objdump -d ../a.o
+javac -cp ../lib/a.jar -d build src/A.java
+java -jar ../x.jar
+yt-dlp -F https://x
+yt-dlp -o - https://x | ffmpeg -i - build/a.mp3
+black --config ../pyproject.toml src
+eslint --fix --config ../eslint.config.mjs src test
+prettier --write --ignore-path ../.gitignore src
+ruff check --config ../ruff.toml --fix src
+clang-format --style=file:../.clang-format -i src/a.c
+rubocop -c ../.rubocop.yml -a app
+yq '.a' ../other/a.yml
+yq -i '.a=1' src/a.yml
+jq -s add ../other/*.json > build/a.json
+svn log ../other
+hg -R ../other log -l 3
+vim -c ':q' ../other/a
+make CC=clang O=build -j4
+make -f Makefile.ci test
+make test -o x
+rake -T
+just --list
+just build
+next build
+npx next build && npx next export -o out
+npx vite build packages/x
+npx astro build --outDir dist
+npx tsx ../other/x.ts
+npx ts-node -e 'console.log(1)'
+npx http-server ../other -p 8080
+npx serve ../other
+npx create-next-app@latest app --ts
+npx --yes create-vite my-app -- --template vue
+npx storybook build -o build/sb
+npx wrangler deploy --dry-run --outdir build
+npx prisma generate --schema ../schema.prisma
+npm create vite@latest . -- --template react
+npm init playwright@latest
+npm version patch --no-git-tag-version
+npm exec --package=typescript -- tsc --init
+alias k=kubectl; k get pods
+alias gs='git status'; cd ../other && gs
+alias ..='cd ..'; ls
+env FOO=../x node a.js
+env -u FOO npm test
+env -i PATH="$PATH" bash -c 'echo hi'
+sudo -E env PATH=$PATH make install
+time make
+chroot . ls
+screen -ls
+tmux ls
+watch -n1 'ls build'
+files=($(git diff --name-only)); echo ${#files[@]}
+files=(*.txt); [ ${#files[@]} -gt 0 ] && cat "${files[@]}"
+declare -A m=([a]=1 [b]=2); for k in "${!m[@]}"; do echo $k ${m[$k]}; done
+arr=(); for f in src/*.py; do arr+=("$f"); done; wc -l "${arr[@]}"
+arr=(); for f in src/*.py; do arr+=("$f"); done; sed -i 's/a/b/' "${arr[@]}"
+arr=(); while IFS= read -r l; do arr+=("$l"); done < x; echo "${arr[@]}"
+opts=(-r --exclude .git); rsync "${opts[@]}" src/ build/
+cmd=(docker run --rm img); "${cmd[@]}" ls
+cmd=(git status); "${cmd[@]}"
+main() { echo "$@"; npm run "$1"; }; main build
+run() { echo "+ $*"; "$@"; }; run rm -rf build; run mkdir build
+run() { "$@"; }; run cd src; run ls
+usage() { cat <<E⏎usage: x⏎E⏎}; usage
+case "$1" in build) npm run build;; clean) rm -rf build;; *) echo no;; esac
+x=${1:-build}; rm -rf "${x:?}"
+echo x >! build/a
+echo "done!" > build/a
+echo hi! ; ls
+[[ $x =~ ^[a-z]+$ ]] && echo ok
+[[ ! -f x ]] && touch x
+if ! command -v jq >/dev/null; then echo no; fi
+JQ=$(command -v jq); $JQ . a.json
+$(npm bin)/eslint .
+$(go env GOPATH)/bin/x ./...
+"$(which python3)" x.py

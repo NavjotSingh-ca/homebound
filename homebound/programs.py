@@ -14,7 +14,8 @@ from .wrappers import take_options
 LOSES = {"checkout", "checkout-index", "clean", "filter-branch", "filter-repo", "mv", "read-tree", "reset", "restore", "rm",
          "stash", "switch"}  # these can lose work
 ADDS = {"add", "am", "apply", "cherry-pick", "commit", "gc", "init", "lfs", "maintenance", "merge", "prune", "pull", "rebase",
-        "replace", "revert", "update-index", "update-ref"}
+        "replace", "revert", "update-index", "update-ref", "stage", "pack-refs", "repack", "fast-import", "unpack-objects",
+        "index-pack", "prune-packed", "rerere", "subtree", "svn", "p4", "mergetool", "citool", "scalar", "merge-index"}
 # These change something unless they have one of the first words, or only if they have one of the options or more words.
 # `fetch` and `push` are in no list: in another project they lose nothing.
 READS_WITHOUT = {
@@ -128,7 +129,11 @@ class Programs:
         writes = what in LOSES | ADDS
         if what in READS_WITHOUT:
             allowed, needed = READS_WITHOUT[what]
-            writes = first not in allowed if allowed else has(found, *needed) or bool(plain_args) and what != "branch"
+            writes = first not in allowed if allowed else has(found, *needed) or bool(plain_args) and not (
+                what == "branch" and has(found, "-a", "-r", "-v", "-vv", "-l", "--list", "--contains", "--no-contains", "--merged",
+                                         "--no-merged", "--points-at", "--show-current"))
+        if what == "symbolic-ref":
+            writes = len(plain_args) > 1 or has(found, "-d", "--delete")
         folders = [value for option, value in places if option == "-C"]
         unknown = next((value for value in folders if isinstance(value, Mystery)), None)
         here = unknown or self.deeper(folders, state)
@@ -147,6 +152,8 @@ class Programs:
                    "checkout-index": self.git_output}.get(what)
         if handler is not None:
             handler(rest, state, here)
+        for target in plain_args[:1] if what == "merge-file" and "-p" not in texts else ():
+            self.saves(git_at(target, here), state)
         if what == "apply" and "--unsafe-paths" in texts:
             raise Refuse("With --unsafe-paths the patch itself says where it writes, which homebound cannot see.")
         for target in values(options(rest, "--export-marks")[0], "--export-marks") if what == "fast-export" else ():
@@ -260,6 +267,7 @@ class Programs:
                     first.append(args.pop(0))
             args = first + args
         found, rest = options(args, *valued)
+        found = [("-x" if name.startswith("--ext") else "-c" if name.startswith("--cr") else name, value) for name, value in found]
         for body in values(found, "--to-command", "-I", "-F", "--use-compress-program", "--info-script"):
             self.command_text(body, state)
         for body in values(found, "--checkpoint-action"):
@@ -330,7 +338,7 @@ class Programs:
 
     run_gunzip = run_bzip2 = run_bunzip2 = run_xz = run_unxz = run_lzma = run_unlzma = run_zstd = run_unzstd = run_gzip
     run_brotli = run_gzip
-    run_pigz = run_unpigz = run_pbzip2 = run_gzip
+    run_pigz = run_unpigz = run_pbzip2 = run_compress = run_uncompress = run_gzip
 
     # ── Downloads and copies between computers ──
 
@@ -480,6 +488,17 @@ class Programs:
 
     run_mkfifo = run_sponge
 
+    def run_mktemp(self, args, state):
+        found, rest = options(args, "-p", "--tmpdir", "--suffix")
+        for target in values(found, "-p", "--tmpdir"):
+            self.into(target, state)
+        for target in rest if not has(found, "-t", "-p", "--tmpdir") else ():
+            self.saves(target, state)
+
+    def run_setfacl(self, args, state):
+        for target in options(args, "-m", "-x", "-M", "-X", "--modify", "--remove", "--restore", "--set")[1]:
+            self.change(target, state, core.FOLLOW, "change")
+
     def run_mknod(self, args, state):
         for target in options(args, "-m", "--mode")[1][:1]:
             self.change(target, state, core.FOLLOW, "make")
@@ -495,6 +514,8 @@ class Programs:
         if not has(found, "-n", "--nono", "--no-act"):
             for target in rest[1:]:
                 self.change(target, state, core.STAY, "move")
+
+    run_prename = run_file_rename = run_rename
 
     # ── Programs that delete ──
 

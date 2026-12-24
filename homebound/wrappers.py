@@ -6,7 +6,7 @@ import shlex
 from .parts import Field, Mystery, Refuse
 
 WRAPPERS = {  # with their options that take a value
-    "noglob": (), "nocorrect": (), "eatmydata": (), "rlwrap": (), "torsocks": (), "torify": (), "dbus-run-session": (),
+    "noglob": (), "repeat": (), "nocorrect": (), "eatmydata": (), "rlwrap": (), "torsocks": (), "torify": (), "dbus-run-session": (),
     "proxychains": ("-f",), "proxychains4": ("-f",), "ssh-agent": ("-a", "-E", "-t"), "xcrun": ("--sdk", "--toolchain"),
     "systemd-inhibit": (), "faketime": ("-f",), "chroot": ("--userspec", "--groups"), "dotenvx": ("-f", "--env-file"),
     "sudo": ("-u", "-g", "-h", "-p", "-C", "-T", "-U", "-D", "-R", "-r", "-t", "--user", "--group", "--prompt", "--host",
@@ -30,7 +30,7 @@ WRAPPERS = {  # with their options that take a value
 FOLDERS = {  # their options that name the folder to run in. Those of package managers may or may not do that.
     "env": ("-C", "--chdir"), "sudo": ("-D", "--chdir"), "systemd-run": ("--working-directory",), "unshare": ("--wd",),
     "uv": ("--directory",), "poetry": ("-C", "--directory"), "conda": ("--cwd",), "mamba": ("--cwd",)}
-FOUND = ("writes", "folders", "sets")  # what `unwrap` finds on the way
+FOUND = ("writes", "folders", "sets", "projects")  # what `unwrap` finds on the way
 OUTPUTS = {"time": ("-o", "--output"), "strace": ("-o", "--output"), "ltrace": ("-o", "--output"), "perf": ("-o", "--output")}
 RUNS = {  # the same for wrappers of two words
     ("npm", "exec"): ("-w", "--workspace", "--package"), ("npm", "x"): ("-w", "--workspace", "--package"),
@@ -99,12 +99,15 @@ def manager(name, args, seen):
     for option, value in found:
         if value and option in FOLDERS.get(name, ("-C", "--dir", "--cwd", "--prefix")):
             seen["folders"].append((value, name in FOLDERS))
+        elif value and option == "--project":
+            seen["projects"].append(value)
     return [args[0]] + ([] if (name, word[0]) in RUNS else [Field("exec")]) + rest
 
 
 def unwrap(args, seen=None):
     """The command inside. What the wrappers do beside running it is added to `seen`, a list for each name in FOUND:
-    the files that they write, as in `time -o FILE`, the folders that they go to, and the variables that they set."""
+    the files that they write, as in `time -o FILE`, the folders that they go to, the variables that they set, and the
+    projects that they prepare first, as `uv run --project FOLDER` does."""
     args, given_seen = list(args), seen is not None
     seen = seen if given_seen else {kind: [] for kind in FOUND}
     while args and isinstance(args[0], Field):
@@ -125,6 +128,7 @@ def unwrap(args, seen=None):
         found, rest = take_options(name, rest, valued)
         given = {option for option, _ in found}
         seen["folders"] += [(value, True) for option, value in found if option in FOLDERS.get(name, ()) and value]
+        seen["projects"] += [value for option, value in found if name == "uv" and option == "--project" and value]
         seen["writes"] += [value for option, value in found if option in OUTPUTS.get(name, ()) and value]
         split = [value for option, value in found if name == "env" and option in ("-S", "--split-string") and value]
         if split:  # env cuts this text into words, much as a shell does
@@ -147,7 +151,7 @@ def unwrap(args, seen=None):
             else:
                 body = Field(" ".join(map(shlex.quote, texts(rest))))
             return [Field("su")] + login + [Field("-c"), body]
-        if name in ("timeout", "gtimeout", "chrt", "faketime", "chroot") or name == "taskset" and not given & {"-c", "--cpu-list"}:
+        if name in ("timeout", "gtimeout", "chrt", "faketime", "chroot", "repeat") or name == "taskset" and not given & {"-c", "--cpu-list"}:
             rest = rest[1:]
         if name in FETCHED:
             call = [value for option, value in found if option in ("-c", "--call")]

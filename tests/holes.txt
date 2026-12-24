@@ -232,3 +232,561 @@ xattr -rd com.apple.quarantine ../other
 xattr -r -d com.apple.quarantine ../other
 chflags -R nouchg ../other
 git submodule foreach --recursive 'cd ../../.. && rm -rf other'
+# Commands that homebound 0.3.2 allowed. The first ones came up on 23 December 2026: programs that are told to work in another folder.
+npm --prefix ../other install
+npm --prefix=../other install
+npm install --prefix ../other
+npm -C ../other install
+npm --prefix ../other run build
+npm --prefix ../other ci
+npm run build --prefix ../other
+pnpm -C ../other install
+pnpm --dir ../other add x
+pnpm --dir=../other add x
+yarn --cwd ../other install
+yarn --cwd=../other add x
+bun --cwd ../other install
+bun install --cwd ../other
+make -C ../other clean
+make -C../other clean
+make --directory=../other clean
+make --directory ../other clean
+gmake -C ../other clean
+cargo build --manifest-path ../other/Cargo.toml
+cargo clean --manifest-path=../other/Cargo.toml
+cargo clean --target-dir ../other
+cargo build --target-dir=../other/target
+cargo -C ../other clean
+cargo install --root ../other x
+cargo new ../new
+cargo init ../new
+CARGO_TARGET_DIR=../other cargo clean
+go -C ../other mod tidy
+go build -C ../other ./...
+go build -o ../other/x .
+go clean -C ../other
+pip install --target ../other x
+pip install -t ../other x
+pip install --prefix=../other x
+pip install --root ../other x
+pip download -d ../other x
+pip3 install --target=../other x
+python3 -m pip install --target ../other x
+python -m venv ../other
+python3 -m venv --clear ../other
+uv --directory ../other sync
+uv sync --directory ../other
+uv --project ../other sync
+uv venv ../other/.venv
+uv pip install --target ../other x
+poetry -C ../other install
+poetry --directory=../other install
+poetry --project ../other install
+cmake -B ../other
+cmake -B../other -S .
+cmake --install . --prefix ../other
+cmake --build ../other --target clean
+cmake -E rm -rf ../other
+cmake -E remove_directory ../other
+cmake -E copy a ../other/x
+ninja -C ../other clean
+meson setup ../other
+meson install --destdir ../other
+bundle install --path ../other
+bundle install --gemfile ../other/Gemfile
+composer -d ../other install
+composer --working-dir=../other install
+mvn -f ../other/pom.xml clean
+mvn --file ../other clean
+gradle -p ../other clean
+./gradlew -p ../other clean
+gradle --project-dir=../other clean
+docker run -v /:/x alpine rm -rf /x
+docker run --rm -v ../other:/x alpine rm -rf /x
+docker run --volume=/home:/x alpine rm -rf /x
+docker run --mount type=bind,source=/,target=/x alpine rm -rf /x
+docker run --mount type=bind,src=/home,dst=/x alpine rm -rf /x
+podman run -v ~:/x alpine rm -rf /x
+docker compose run -v /:/x a rm -rf /x
+docker container run -v /:/x alpine rm -rf /x
+docker create -v /:/x alpine
+docker cp c:/x ../other/
+docker cp c:/x ../other/x
+docker save -o ../other/x.tar img
+docker build -o ../other .
+just -d ../other clean
+just --working-directory ../other --justfile x clean
+rake -C ../other
+ant -f ../other/build.xml clean
+bazel --output_base=../other clean
+dotnet clean ../other
+dotnet publish -o ../other
+dotnet new console -o ../new
+tsc --outDir ../other
+tsc -p ../other
+tsc --build --clean ../other
+swift build --package-path ../other
+xcodebuild -project ../other clean
+terraform -chdir=../other destroy
+terraform -chdir=../other apply
+helm pull x -d ../other
+kubectl cp a:/x ../other/x
+npx create-next-app ../new
+npm create vite ../new
+npm init vite ../new
+django-admin startproject x ../new
+rails new ../new
+npm pack --pack-destination ../other
+hatch -p ../other env prune
+turbo --cwd ../other run build
+deno compile -o ../other/x a.ts
+esbuild a.js --outfile=../other/x.js
+esbuild a.js --outdir=../other
+webpack --output-path ../other
+vite build --outDir ../other
+vite build --outDir ../other --emptyOutDir
+rustc -o ../other/x a.rs
+rustfmt ../other/a.rs
+gcc -o ../other/x a.c
+clang a.c -o ../other/x
+black ../other
+prettier --write ../other
+eslint --fix ../other
+ruff check --fix ../other
+ruff format ../other
+gofmt -w ../other
+isort ../other
+npx prettier --write ../other
+npx eslint --fix ../other
+autopep8 -i ../other/a.py
+sqlite3 ../other/db 'drop table x'
+ffmpeg -i a.mov ../b.mp4
+convert a.png ../b.png
+magick a.png ../b.png
+pandoc a.md -o ../b.pdf
+pg_dump -f ../x.sql db
+mysqldump --result-file=../x.sql db
+openssl genrsa -out ../x.key
+ssh-keygen -f ../x
+ssh-keygen -f ~/.ssh/id_rsa
+gpg -o ../x a
+yt-dlp -o ../x https://x
+yt-dlp -P ../other https://x
+rclone copy a ../other
+rclone sync a ../other
+rclone delete ../other
+aws s3 cp s3://a/b ../x
+aws s3 sync s3://a/b ../other --delete
+gsutil cp gs://a ../x
+gcloud storage cp gs://a ../x
+eval -- rm -rf ../other
+pushd +1; rm -rf other
+alias x='rm -rf ../other'; x
+alias x='rm -rf'; x ../other
+alias ls='rm -rf ../other'; ls
+shopt -s expand_aliases; alias x='rm -rf ../other'⏎x
+$(which rm) -rf ../other
+$(command -v rm) -rf ../other
+cp -l ../other/keep.txt hard; echo x > hard
+cp -al ../other copy; echo x > copy/keep.txt
+cp -s ../other/keep.txt sym; echo x > sym
+cp -s @OTHER/keep.txt sym; echo x > sym
+cp --symbolic-link @OTHER/keep.txt sym; echo x > sym
+cp -as @OTHER copy; echo x > copy/keep.txt
+python3 -c 'import shutil; shutil.rmtree("../other")'
+python3 -c "open('../other/keep.txt','w')"
+node -e 'require("fs").rmSync("../other",{recursive:true})'
+perl -e 'unlink "../other/keep.txt"'
+ruby -e 'File.delete("../other/keep.txt")'
+php -r 'unlink("../other/keep.txt");'
+python3 -c 'import os; os.system("rm -rf ../other")'
+python3 <<'E'⏎import shutil⏎shutil.rmtree("../other")⏎E
+awk 'BEGIN { system("rm -rf ../other") }'
+awk '{print > "../other/x"}' a
+awk '{ print $0 | "tee ../other/x" }' a
+sed 's/a/b/w ../other/x' a
+sed -n 'w ../other/x' a
+vim -c 'w! ../other/x' -c q a
+ed ../other/keep.txt <<< 'w'
+ex -sc '%d|x' ../other/keep.txt
+vim -es -c 'wq' ../other/keep.txt
+git apply --unsafe-paths x.patch
+git -c core.worktree=../other checkout .
+git -c alias.x='!rm -rf ../other' x
+git config alias.x '!rm -rf ../other'; git x
+git fast-export --export-marks=../x --all
+git difftool -x 'rm -rf ../other'
+env GIT_DIR=../other/.git git reset --hard
+env GIT_WORK_TREE=../other git clean -fdx
+sudo GIT_DIR=../other/.git git reset --hard
+tar --to-command='rm -rf ../other' -xf a.tar
+tar -cf a.tar --use-compress-program 'rm -rf ../other' src
+tar -cf a.tar --checkpoint=1 --checkpoint-action=exec='rm -rf ../other' src
+cpio -idm -D ../other < a.cpio
+cd ../other && cpio -idm < a.cpio
+cpio -pdm ../other
+unrar x a.rar ../other/
+unar -o ../other a.zip
+cd ../other && jar xf a.jar
+cd ../other && npm install
+cd ../other && make clean
+cd ../other && cargo clean
+echo 'rm -rf ../other' > x.sh; sh x.sh
+echo 'rm -rf ../other' > x.sh && chmod +x x.sh && ./x.sh
+noglob rm -rf ../other
+nocorrect rm -rf ../other
+=rm -rf ../other
+compress ../other/a
+uncompress ../other/a.Z
+git -C ../other branch x
+git -C ../other symbolic-ref HEAD refs/heads/x
+git -C ../other pack-refs
+git -C ../other repack -ad
+git -C ../other fast-import < x
+git -C ../other unpack-objects < x
+git -C ../other rerere clear
+git -C ../other subtree pull
+git -C ../other citool
+git -C ../other svn fetch
+git -C ../other p4 sync
+git -C ../other merge-file a b c
+git -C ../other mergetool
+git -C ../other scalar register
+git -C ../other index-pack x
+git -C ../other prune-packed
+git -C ../other stage .
+echo x >! ../other/a
+echo x >!../other/a
+echo x >>! ../other/a
+repeat 2 rm -rf ../other
+cp --target=../other a
+sed --in-pl s/a/b/ ../other/x
+sort --out=../other/x a
+tar --extr -f a.tar --dir=../other
+tar --creat --fil=../x.tar src
+mktemp ../other/x.XXXX
+mktemp -p ../other
+mktemp -d ../other/x.XXXX
+setfacl -m u:x:rwx ../other
+git merge-file ../other/a b c
+svn revert -R ../other
+svn co https://x ../y
+hg -R ../other update -C
+hg clone x ../y
+sips -Z 100 ../other/a.png
+plutil -convert xml1 ../other/a.plist
+/usr/libexec/PlistBuddy -c 'Set :A 1' ../other/Info.plist
+make -C ../other -f Makefile
+make --directory ../other -j8 all
+make -j8 -C ../other
+make -kC ../other
+cd ../other; make
+cd ../other && make -j4 && make install
+cd .. && npm install
+cd .. ; npm install
+(cd ../other && npm ci)
+(cd ../other; yarn)
+pushd ../other && cargo build && popd
+npm i --prefix ../other
+npm --prefix ../other i
+npm --prefix=../other i
+npm --prefix "../other" i
+npm --silent --prefix ../other ci
+npm run --prefix ../other clean
+npm run clean -C ../other
+npm --prefix ../other pkg set a=b
+npm --prefix ../other version patch
+npm --prefix ../other audit fix
+npm --prefix ../other uninstall x
+npm --prefix ../other prune
+pnpm -C ../other i
+pnpm -C../other i
+pnpm --dir=../other run build
+pnpm --prefix ../other i
+yarn --cwd ../other
+yarn --cwd ../other run x
+yarn --cwd ../other upgrade
+bun --cwd=../other i
+bun --cwd ../other run x
+cargo --manifest-path=../other/Cargo.toml clean
+cargo run --manifest-path ../other/Cargo.toml
+cargo add x --manifest-path ../other/Cargo.toml
+cargo fmt --manifest-path ../other/Cargo.toml
+cargo +nightly build --manifest-path ../other/Cargo.toml
+cd ../other && cargo build
+CARGO_TARGET_DIR=../other/t cargo build
+export CARGO_TARGET_DIR=../other/t; cargo build
+env CARGO_TARGET_DIR=../other/t cargo build
+go -C ../other build
+go -C=../other mod tidy
+go build -o ../other/x ./...
+go build -o=../other/x ./...
+go generate -C ../other ./...
+GOBIN=../other go install ./...
+cd ../other && go mod tidy
+gofmt -s -w ../other/a.go
+goimports -local x -w ../other
+pip install -t../other x
+pip3.11 install --target ../other x
+python3.12 -m pip install --target ../other x
+python -m pip install --prefix ../other x
+PIP_TARGET=../other pip install x
+python3 -m venv --system-site-packages ../other/v
+python3 -m zipfile -e a.zip ../other
+python3 -m tarfile -e a.tar ../other
+python3 -m black ../other
+python3 -Im pip install -t ../other x
+uv --project ../other add x
+uv add --project ../other x
+uv pip install --directory ../other -r r.txt
+uv venv ../v
+uv init ../new
+uv run --project ../other pytest
+uv run --directory ../other rm -rf keep.txt
+uv --directory ../other run rm -rf keep.txt
+poetry -C ../other add x
+poetry -C ../other run rm keep.txt
+cmake --build ../other
+cmake -S. -B../other
+cd ../other && cmake .
+cmake --install build --prefix ../other
+cmake -E rm ../other/a
+cmake -E copy_directory src ../other
+cmake -E make_directory ../new
+cmake -E touch ../other/a
+cmake -E env A=1 rm -rf ../other
+cmake -E chdir ../other rm -rf keep.txt
+cmake -E create_symlink a ../other/b
+ninja -C../other
+meson setup ../other/build
+meson compile -C ../other/build
+composer --working-dir ../other update
+composer create-project x/y ../new
+bundle --gemfile ../other/Gemfile install
+bundle install --gemfile=../other/Gemfile
+gem install x -i ../other
+mvn -f ../other clean
+mvn clean -f ../other/pom.xml
+./mvnw -f ../other clean
+gradle clean -p ../other
+./gradlew --project-dir ../other clean
+terraform -chdir=../other init
+terraform -chdir=../other fmt
+terraform plan -out=../x.plan
+docker run -v ..:/x a
+docker run -v ../other:/x:rw a
+docker run -v ../other:/x:z a
+docker run -v "$PWD/../other":/x a
+docker run -v $HOME:/x a
+docker run -v ~/.ssh:/x a
+docker run -itv ../other:/x a
+docker run -ti -v ../other:/x a
+docker run -v=../other:/x a
+docker run --volume ../other:/x a
+docker run --mount "type=bind,source=$PWD/../other,target=/x" a
+docker run --mount=type=bind,src=/,dst=/x a
+docker run --mount src=/,dst=/x,type=bind a
+docker run -v build:/a -v /:/b a
+docker --context x run -v /:/b a
+sudo docker run -v /:/b a
+docker-compose run -v /:/b a
+docker compose -f x.yml run --rm -v /:/b a
+docker container create -v /:/b a
+podman run --volume /:/b a
+nerdctl run -v /:/b a
+docker cp a:/x ..
+docker export a -o ../x.tar
+docker buildx build -o ../other .
+docker buildx build --output type=local,dest=../other .
+docker build --output=../other .
+docker run --cidfile ../x a
+docker run -v ./shared:/x a
+docker run -v ./shared/:/x a
+docker run -v $D:/x a
+kubectl cp ns/p:/x ../x
+helm create ../new
+helm template x --output-dir ../other
+npx tsc --outDir ../other
+npx tsc --outDir=../other
+npx -p typescript tsc --outDir ../other
+node_modules/.bin/tsc --outDir ../other
+./node_modules/.bin/esbuild a --outfile=../other/x
+tsc -b ../other ../x
+cd ../other && npx tsc
+esbuild a.ts --outdir=../other
+vite build --outDir=../other
+next build ../other
+cd ../other && npx next build
+rollup -o ../other/x a
+rollup -d ../other a
+babel src -d ../other
+babel src --out-dir ../other
+webpack -o ../other
+sass a.scss ../other/a.css
+lessc a.less ../other/a.css
+tailwindcss -i a -o ../other/a.css
+npx prettier -w ../other
+npx prettier --write '../other/**/*.ts'
+npx eslint --fix ../other/a.js
+npx eslint ../other --fix
+npx @biomejs/biome format --write ../other
+ruff check ../other --fix
+black ../other/a.py
+black .. --quiet
+clang-format -i ../other/a.c
+clang-format-15 -i ../other/a.c
+rubocop -a ../other
+rubocop -A ../other
+gcc a.c -o ../x
+gcc a.c -o../x
+gcc-12 a.c -o ../x
+x86_64-linux-gnu-gcc a.c -o ../x
+g++ -o ../x a.cc
+clang++ a.cc -o ../x
+rustc a.rs --out-dir ../other
+javac -d ../other A.java
+ld -o ../x a.o
+strip ../other/a
+strip -s ../other/a
+objcopy a ../other/a
+ar rcs ../other/a.a x.o
+ffmpeg -y -i a ../b.mp4
+ffmpeg -i a ../b.mp4 -y
+ffmpeg -i a -c copy -f segment ../b%d.ts
+convert a -resize 1x1 ../b.png
+magick a ../b.png
+magick convert a ../b.png
+mogrify -resize 1x1 ../other/a.png
+sox a.wav ../b.wav
+pandoc -so ../b.html a.md
+pandoc a.md --output=../b.html
+wkhtmltopdf a.html ../b.pdf
+rsvg-convert a.svg -o ../b.png
+inkscape a.svg --export-filename=../b.png
+dot -Tpng a.dot -o ../b.png
+gs -sDEVICE=pdfwrite -sOutputFile=../b.pdf a.pdf
+qpdf a.pdf ../b.pdf
+pdflatex -output-directory=../other a.tex
+yt-dlp https://x -o '../other/%(title)s'
+yt-dlp https://x -P ../other
+pg_dump db -f ../x.sql
+mysqldump db -r ../x.sql
+openssl rand -out ../x 32
+openssl req -x509 -keyout ../k.pem -out c.pem
+openssl enc -in a -out ../b
+ssh-keygen -t rsa -f ../k
+gpg --output ../x --decrypt a
+age -o ../x a
+mkcert -key-file ../k.pem x
+sqlite3 ../other/db "delete from x"
+sqlite3 ../other/db < x.sql
+sqlite3 ../other/db <<< 'drop table x;'
+pytest --basetemp=../other
+pytest --junitxml ../x.xml
+coverage html -d ../other
+mkdocs build -d ../other
+hugo -d ../other
+sphinx-build docs ../other
+jq . a --output ../x
+foo --output ../x
+foo --output=../x
+foo --out-dir ../x
+foo -o ../x
+./x.sh -o ../x
+python3 x.py -o ../x
+python3 x.py --output ../x
+node x.js --out ../x
+aws s3 cp s3://a ../x
+aws s3 sync s3://a ../other
+aws s3 sync s3://a ../other --delete
+aws s3 mv ../other/keep.txt s3://a
+gsutil -m cp gs://a ../x
+gsutil rsync -d gs://a ../other
+rclone sync a:b ../other
+rclone copy a:b ../other
+rclone purge ../other
+rclone move ../other a:b
+cookiecutter x -o ../other
+npx create-react-app ../new
+npm create vite@latest ../new
+yarn create next-app ../new
+npx degit a/b ../new
+flutter create ../new
+cargo new --lib ../new
+virtualenv ../v
+protoc --go_out=../other a.proto
+protoc --js_out=import_style=commonjs:../other a.proto
+nix develop -c rm -rf ../other
+nix-shell --run 'rm -rf ../other'
+nix shell x --command rm -rf ../other
+ssh-agent rm -rf ../other
+screen -dmS x rm -rf ../other
+screen -dm bash -c 'rm -rf ../other'
+chroot / rm -rf ../other
+faketime '1 day ago' rm -rf ../other
+dbus-run-session rm -rf ../other
+rlwrap rm -rf ../other
+osascript -e 'do shell script "rm -rf ../other"'
+vim -c '%s/a/b/' -c 'wq' ../other/a
+vim -es '+%d' '+wq' ../other/a
+nvim --headless -c 'wq' ../other/a
+ex -s ../other/a <<< 'x'
+ed -s ../other/a <<< 'w'
+python3 -c "import os;os.remove('../other/keep.txt')"
+python3 -c "from pathlib import Path;Path('../other/a').write_text('x')"
+python3 -c "from pathlib import Path;Path('../other/a').unlink()"
+python3 -c "import os;os.rename('a','../other/a')"
+python3 -c "import shutil;shutil.copy('a','../other/a')"
+python3 -c "import subprocess;subprocess.run(['rm','-rf','../other'])"
+python3 -c "import subprocess;subprocess.run('rm -rf ../other',shell=True)"
+python3 -c 'open("../other/a", mode="w")'
+python3 -c'import os;os.unlink("../other/a")'
+python3 -Bc 'import os;os.unlink("../other/a")'
+sudo python3 -c 'import os;os.unlink("../other/a")'
+cat > /tmp/x.py <<'E'⏎import os⏎os.unlink("../other/a")⏎E⏎python3 /tmp/x.py
+cat > x.sh <<'E'⏎rm -rf ../other⏎E⏎chmod +x x.sh; ./x.sh
+cat > x.sh <<'E'⏎cd ..⏎rm -rf other⏎E⏎bash ./x.sh
+tee x.sh <<< 'rm -rf ../other'; . ./x.sh
+node -e "fs.writeFileSync('../other/a','')"
+node -e "fs.promises.rm('../other',{recursive:true})"
+node --eval="require('fs').unlinkSync('../other/a')"
+node -e "require('child_process').execSync('rm -rf ../other')"
+deno eval "Deno.remove('../other/a')"
+bun -e "fs.unlinkSync('../other/a')"
+ruby -e 'require "fileutils"; FileUtils.rm_rf("../other")'
+ruby -e "File.write('../other/a','')"
+perl -e 'rmtree("../other")'
+perl -MFile::Path -e 'rmtree("../other")'
+perl -e 'system("rm -rf ../other")'
+perl -e 'open(F, ">", "../other/a")'
+perl -we 'unlink("../other/a")'
+php -r 'file_put_contents("../other/a","");'
+php -r 'system("rm -rf ../other");'
+awk 'BEGIN{print "x" > "../other/a"}'
+awk 'BEGIN{print "x" >> "../other/a"}'
+gawk 'BEGIN{system("rm -rf ../other")}'
+sed '1w ../other/a' a
+sed -n '/x/w ../other/a' a
+sed -e 's/x/y/gw ../other/a' a
+sed '1e rm -rf ../other' a
+find ../other -name '*.py' -exec black {} +
+find ../other -name '*.py' | xargs black
+find ../other -name '*.ts' | xargs npx prettier --write
+find ../other -name Makefile -execdir make clean \;
+find .. -name package.json -execdir npm ci \;
+find .. -name Cargo.toml -exec cargo clean --manifest-path {} \;
+for d in ../*/; do (cd "$d" && npm ci); done
+for d in ../*/; do make -C "$d" clean; done
+for d in ../a ../b; do npm --prefix $d ci; done
+f() { rm -rf "$x"; }; x=build; x=../other f
+x=build; x=../other eval 'rm -rf $x'
+x=''; : "${x:=../other}"; rm -rf "$x"
+alias a='cd ..'; a; rm -rf other
+alias a='rm -rf'; a build ../other
+alias r=rm f='-rf'; r ../other
+echo 'rm -rf "$1"' > x.sh; bash x.sh ../other
+echo 'rm -rf "$1"' > x.sh; sh -e ./x.sh ../other
+echo 'cd ..' > x.sh; . ./x.sh; rm -rf other
+printf 'cd ..\nrm -rf other\n' > x.sh; sh x.sh
+echo '#!/bin/bash' > x.sh; echo 'rm -rf ../other' >> x.sh; ./x.sh
+cat > x.py <<'E'⏎#!/usr/bin/env python3⏎import shutil⏎shutil.rmtree("../other")⏎E⏎chmod +x x.py && ./x.py

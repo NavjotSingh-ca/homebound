@@ -80,6 +80,8 @@ def options(args, *valued):
             return found, rest + args
         elif arg.text.startswith("--"):
             name, _, value = arg.text.partition("=")
+            if len(name) > 4 and name not in valued:  # GNU programs take `--target` for --target-directory
+                name = min((whole for whole in valued if whole.startswith(name)), key=len, default=name)
             if value:
                 found.append((name, Field(value)))
             else:

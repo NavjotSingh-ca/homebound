@@ -140,6 +140,8 @@ class Values:
         if any(len(way) > 1 or any(isinstance(f, Mystery) for f in way) for way in words):
             return None
         words = [way[0] if way else Field("") for way in words]
+        if part.op in ("=", ":=") and part.name in state.values:
+            state.values[part.name] = None  # it may have a new value from here on
         if part.op in ("-", ":-", "=", ":="):
             if found is None:
                 # Not set by this command. If it is not set around homebound either, the shell takes the word.

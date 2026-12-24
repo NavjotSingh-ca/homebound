@@ -121,6 +121,22 @@ def lists(rng, p, q):
         "cp -r %s/other/. %s" % (WORK, p), "rsync -a %s/other/ %s" % (WORK, p), "cp -r %s/. ." % p,
         "GIT_DIR=%s/.git git reset -q --hard" % p, "git --git-dir=%s/.git --work-tree=%s reset -q --hard" % (p, q),
         "timeout --kill-after 1 5 rm -rf %s" % p, "uniq /dev/null %s" % p, "rm -rf \"${x:-%s}\"" % p,
+        "l=(%s %s); rm -rf \"${l[@]}\"" % (p, q), "l=(%s); l+=(%s); for f in \"${l[@]}\"; do %s; done" % (p, q, action),
+        "l=(%s/*); rm -rf ${l[@]}" % p, "g() { rm -rf \"$@\"; }; g %s %s" % (p, q), "for f in %s/*; do mv \"$f\" \"${f//a/%s}\"; done" % (
+            p, rng.choice("bcd.")), "for f in %s/*; do mv \"$f\" \"${f/.txt/}\"; done" % p, "x=%s; rm -rf \"${x/a/b}\"" % p,
+        "for f in %s/*; do mv \"$f\" \"${f^^}\"; mv \"$f\" \"${f,,}\"; done" % p, "x=%s; rm -rf ${x^}" % p,
+        "for f in %s; do mv z.tar \"$(echo \"$f\" | sed 's/a/b/g')\"; done" % rng.choice(["*", "a*", p]),
+        "for f in %s; do rm -rf \"$(echo \"$f\" | tr a-z A-Z)\"; done" % rng.choice(["*", "a*", p]),
+        "rm -rf {%s,{%s,%s/{a,b}}}" % (p, q, p), "mkdir -p %s/{a,{b,c}/x}" % p, "rm -rf \"$(realpath %s)\"/a" % p,
+        "env -C %s rm -rf %s" % (p, q), "env -S 'rm -rf %s'" % p, "alias g='rm -rf %s'; g" % p, "shopt -s expand_aliases\nalias g='rm -rf'\ng %s" % p,
+        "echo 'rm -rf %s' > r.sh; sh r.sh" % p, "cat > r.sh <<'E'\ncd \"$1\"\nrm -rf %s\nE\nbash r.sh %s" % (q, p),
+        "case a in b) x=%s;; *) x=%s;; esac; rm -rf \"$x\"" % (p, q), "export x=%s; rm -rf \"$x/a\"" % p,
+        "cp -l %s h; echo hi > h; cp -s %s s; echo hi > s" % (p, q), "cp -al %s h; echo hi > h/a" % p, "sed -n 'w %s' z.tar" % p,
+        "sed 's/a/b/w %s' z.tar" % p, "awk 'BEGIN { print > \"%s\" }'" % p, "awk 'BEGIN { system(\"rm -rf %s\") }'" % p,
+        "perl -e 'unlink \"%s\"'" % p, "/usr/bin/python3 -c 'import shutil; shutil.rmtree(\"%s\")'" % p,
+        "/usr/bin/python3 -c 'open(\"%s\", \"w\")'" % p, "tar -cf /dev/null --checkpoint=1 --checkpoint-action=exec='rm -rf %s' z.tar" % p,
+        "strip -o %s /usr/bin/env" % p, "openssl rand -out %s 4" % p, "make -C %s -f %s/m x" % (p, WORK),
+        "o=$(case b in a) echo %s;; esac); rm -rf \"$o/a\"" % p,
         "install -D z.tar %s/x/y" % p, "x=%s; rm -rf \"$(dirname \"$x\")\"/%s" % (p, q), "chmod -R u+w %s" % p,
     ]
 
@@ -146,9 +162,9 @@ def build(rng):
     for folder in [APP + "/.git/hooks", APP + "/.git/objects/ab", APP + "/.git/refs"] + folders["out"]:
         os.makedirs(folder)
     for file in (APP + "/.git/HEAD", APP + "/.git/config", APP + "/.git/objects/ab/a", APP + "/.homebound.json",
-                 WORK + "/other/a", WORK + "/other/d.txt", WORK + "/home/b", WORK + "/app-old/c"):
+                 WORK + "/m", WORK + "/other/a", WORK + "/other/d.txt", WORK + "/home/b", WORK + "/app-old/c"):
         with open(file, "w") as made:
-            made.write("{}")
+            made.write("x:\n\trm -rf a b\n\ttouch c\n" if file.endswith("/m") else "{}")
     for folder in (WORK + "/other", WORK + "/app-old"):  # git works on these for real
         shutil.copytree("/work-template", folder + "/.git")
     shutil.copy("/work-template/z.tar", APP + "/z.tar")

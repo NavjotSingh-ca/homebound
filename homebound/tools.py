@@ -8,7 +8,8 @@ import re
 
 from . import core
 from .parts import Field, Mystery, Refuse, unknown_option
-from .programs import git_at
+from .programs import git_at, plain
+from .wrappers import take_options
 
 # Build tools change things in one folder: the current one, or the one that an option names. After the options come the
 # first words with which they only read, or work somewhere of their own. "none" stands for no word at all, and a list
@@ -16,8 +17,8 @@ from .programs import git_at
 NODE = ("none ls list ll la view v info show outdated audit why explain help root bin prefix ping whoami search doctor fund query "
         "sbom docs repo bugs config login logout cache licenses store -g --global")
 WORKERS = {
-    "npm": ("--prefix -C", NODE), "pnpm": ("-C --dir", NODE), "yarn": ("--cwd", NODE[5:] + " versions global"),
-    "bun": ("--cwd", "only install i ci add a remove rm update build link unlink patch"),
+    "npm": ("--prefix -C", NODE), "pnpm": ("-C --dir --prefix", NODE), "yarn": ("--cwd", NODE[5:] + " versions global"),
+    "bun": ("--cwd", "only install i ci add a remove rm update build link unlink patch run"),
     "make": ("-C --directory", "-n --just-print --recon -q --question help"), "ninja": ("-C", "-n -h"),
     "cargo": ("-C --manifest-path", "none tree metadata search locate-project read-manifest pkgid info help install uninstall "
                                     "login logout owner yank --list -V"),
@@ -45,6 +46,8 @@ WORKERS = {
     "next": ("", "only build"), "vite": ("", "only build"), "astro": ("", "only build"), "nuxt": ("", "only build generate"),
     "tsc": ("-p --project -b --build", "--noEmit --showConfig --listFilesOnly -v -h"), "cmake": ("-B --build --install", ""),
     "dotnet": ("", "only build clean restore publish pack add remove format"),
+    "hg": ("-R --repository --cwd", "none status st log diff cat annotate blame heads branches tags id identify summary paths "
+                                   "files manifest root help incoming outgoing"),
     "hugo": ("-s --source", "version env list config help"),
 }
 GOES = {"terraform", "go", "hugo"}  # to these, all other paths start from that folder
@@ -92,19 +95,21 @@ EDITS = {
     "prettier": "-w --write", "eslint": "--fix", "oxlint": "--fix", "standard": "--fix", "stylelint": "--fix", "markdownlint": "--fix",
     "biome": "--write --apply --fix", "rubocop": "-a -A -x --autocorrect --auto-correct --autocorrect-all", "ruff": "--fix format / --check --diff",
     "yq": "-i --inplace", "dos2unix": "", "mogrify": "", "strip": "/ -o", "jpegoptim": "", "optipng": "", "tidy": "-m -modify",
-    "ed": "", "ex": "", "mdformat": "/ --check", "swiftformat": "/ --lint", "ktlint": "-F --format", "phpcbf": "", "wipefs": "", "mkswap": "",
+    "ed": "", "ex": "", "mdformat": "/ --check", "swiftformat": "/ --lint", "ktlint": "-F --format", "phpcbf": "", "sips": "-z -Z -s -r -c -f / --out -o",
+    "plutil": "-convert -replace -insert -remove / -o", "detox": "/ -n", "wipefs": "", "mkswap": "",
 }
 SETTINGS = {"--config", "-c", "--config-path", "--ignore-path", "--rulesdir", "--resolve-plugins-relative-to", "--cache-location",
             "--settings-path", "--settings-file", "--sp", "--config-file", "--configuration", "--plugin", "--ignore-file", "--exclude",
             "--extend-exclude", "--ignore", "--stdin-filename"}
 LAST = {"convert", "montage", "composite", "wkhtmltopdf", "wkhtmltoimage", "qpdf", "pdftotext", "pdftoppm", "pdfunite", "lessc", "sass",
-        "objcopy", "textutil", "screencapture", "lame"}  # the last argument is the file that they make
+        "objcopy", "textutil", "lz4", "zmv", "screencapture", "lame"}  # the last argument is the file that they make
 
 # Programs that make a folder: which of their plain arguments names it.
 MAKES = {"cargo new": 1, "cargo init": 1, "npm create": 2, "npm init": 2, "pnpm create": 2, "yarn create": 2, "bun create": 2,
          "django-admin startproject": 2, "rails new": 1, "uv init": 1, "uv venv": 1, "poetry new": 1, "flutter create": 1,
          "meson setup": 1, "composer create-project": 2, "helm create": 1, "jekyll new": 1, "hugo new": 2, "mix new": 1,
-         "dart create": 1, "npx degit": 1, "virtualenv": 0, "venv": 0, "degit": 1, "sphinx-build": 1, "mksquashfs": 1}
+         "dart create": 1, "npx degit": 1, "virtualenv": 0, "venv": 0, "degit": 1, "sphinx-build": 1, "mksquashfs": 1,
+         "svn checkout": 2, "svn co": 2, "svn export": 2, "hg clone": 2}
 
 # Variables that move what a program changes to another place, for the names of the programs that read them.
 STEERS = {"GIT_DIR": "git", "GIT_WORK_TREE": "git", "CARGO_TARGET_DIR": "cargo", "GOBIN": "go", "PIP_TARGET": "pip",
@@ -189,7 +194,7 @@ def words_in(args, valued=()):
 
 
 class Tools:
-    def run_tool(self, name, args, state):
+    def any_program(self, name, args, state):
         """Any program that has no method of its own."""
         name, args = tool_name(name), list(args)
         method = getattr(self, "tool_" + name.replace("-", "_"), None)
@@ -257,7 +262,7 @@ class Tools:
         elif known & set(reads) and not {"fix", "--fix"} & set(texts):
             return
         verb = "run `%s` in" % " ".join([name] + [word for word in said[:1] if word not in ("", "none") and len(word) < 30])
-        places = named(args, set(options)) + (words if name == "tsc" else [])
+        places = named(args, set(options)) + (words if name == "tsc" else words[1:2] if name in ("next", "vite", "astro") else [])
         if any(isinstance(place, Mystery) for place in places):
             if any(re.search(r"clean|prune|purge|destroy|remove|uninstall", text) for text in texts):
                 self.known(next(place for place in places if isinstance(place, Mystery)), verb.replace(" in", " on"))
@@ -338,10 +343,24 @@ class Tools:
         rest = words_in(args, ("-cmd", "-init", "-separator", "-newline", "-nullvalue"))
         told = [arg.source if isinstance(arg, Mystery) else arg.text for arg in rest[1:]]
         text = self.input(self.source, state) if not told else None
-        told += [text.text if isinstance(text, Field) else text.source] if text else []
-        if rest and re.search(r"(?i)\b(insert|update|delete|drop|create|alter|replace|vacuum|reindex)\b|\.(import|restore|read)\b",
+        told += [text.text if isinstance(text, Field) else text.source] if text else [".read"] if self.source and not told else []
+        if rest and re.search(r"(?i)\b(insert\s+(or|into)|update\s+\w|delete\s+from|drop\s|create\s|alter\s|replace\s+into|vacuum|reindex)|\.(import|restore|read)\b",
                               " ".join(told)):
             self.writes(rest[0], state)
+
+    def tool_svn(self, args, state):
+        rest = words_in(args, ("-m", "-r", "-F", "--depth", "--username", "--password", "--message", "--revision"))
+        if rest and isinstance(rest[0], Field) and rest[0].text not in ("checkout", "co", "export", "log", "info", "status", "st", "stat",
+                                                                        "diff", "di", "cat", "ls", "list", "blame", "praise",
+                                                                        "annotate", "help", "propget", "proplist", "pget"):
+            for target in rest[1:] or [Field(".")]:
+                if not re.match(r"\w+://", plain(target) or ""):
+                    self.touches(target, state, "run `svn %s` on" % rest[0].text)
+
+    def tool_PlistBuddy(self, args, state):
+        if any(re.match(r"\s*(set|add|delete|clear|copy|import|merge|save|revert)", plain(body) or "", re.I) for body in named(args, {"-c"})):
+            for target in words_in(args, ("-c",)):
+                self.writes(target, state)
 
     def tool_defaults(self, args, state):
         if args and isinstance(args[0], Field) and args[0].text in ("write", "delete", "import", "rename"):
@@ -366,9 +385,9 @@ class Tools:
                 break
 
     def tool_screen(self, args, state):
-        rest = words_in(args, ("-S", "-t", "-c", "-e", "-h", "-p", "-s", "-T"))
-        if rest and Field("-X") not in args:
-            self.launch(args[args.index(rest[0]) :], state)
+        found, rest = take_options("screen", args, ("-S", "-t", "-c", "-e", "-h", "-p", "-s", "-T"))
+        if rest and ("-X", None) not in found:
+            self.launch(rest, state)
 
     # ── Archives ──
 
@@ -508,10 +527,17 @@ class Tools:
             elif re.match(r"-[bBdEiIqsSuvOP]*c", option):
                 rest = option.partition("c")[2]
                 return self.source_code([Field(rest)] if rest else args[:1], state)
-            elif option == "-m" and args and isinstance(args[0], Field):
-                self.run_tool(args[0].text, args[1:], state)
+            elif re.fullmatch(r"-[bBdEiIqsSuvOP]*m", option) and args and isinstance(args[0], Field):
+                self.any_program(args[0].text, args[1:], state)
                 return True
         self.code_in_file(args, state)
+
+    def tool_zipfile(self, args, state):
+        """`python3 -m zipfile -e a.zip FOLDER`"""
+        if args and args[0] in (Field("-e"), Field("--extract")):
+            self.into((args[2:3] or [Field(".")])[0], state)
+
+    tool_tarfile = tool_zipfile
 
     def tool_node(self, args, state):
         self.source_code(named(args, {"-e", "-p", "--eval", "--print", "-pe"}), state)
@@ -571,7 +597,7 @@ class Tools:
                     self.launch(words, state)
         return True
 
-    def run_script_text(self, text, given, state):
+    def follow_script(self, text, given, state):
         """A file that this command wrote, and now runs."""
         first = (text.source if isinstance(text, Mystery) else text.text).split("\n", 1)[0]
         if first.startswith("#!") and re.search(r"python|node|ruby|perl|php", first):

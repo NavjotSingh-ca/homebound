@@ -416,6 +416,8 @@ class Reader:
             self.i = back
             return None
         self.i += len(op)
+        if op.endswith(">") and self.at("!"):
+            self.i += 1  # to zsh, `>!` is `>|`
         target = self.word()
         if target is None:
             raise CannotRead("a redirect has no target")
