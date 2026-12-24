@@ -6,7 +6,7 @@ import shlex
 from .parts import Field, Mystery, Refuse
 
 WRAPPERS = {  # with their options that take a value
-    "noglob": (), "repeat": (), "nocorrect": (), "eatmydata": (), "rlwrap": (), "torsocks": (), "torify": (), "dbus-run-session": (),
+    "noglob": (), "repeat": (), "nocorrect": (), "eatmydata": (), "rlwrap": (), "linux32": (), "linux64": (), "setarch": (), "torsocks": (), "torify": (), "dbus-run-session": (),
     "proxychains": ("-f",), "proxychains4": ("-f",), "ssh-agent": ("-a", "-E", "-t"), "xcrun": ("--sdk", "--toolchain"),
     "systemd-inhibit": (), "faketime": ("-f",), "chroot": ("--userspec", "--groups"), "dotenvx": ("-f", "--env-file"),
     "sudo": ("-u", "-g", "-h", "-p", "-C", "-T", "-U", "-D", "-R", "-r", "-t", "--user", "--group", "--prompt", "--host",
@@ -21,7 +21,7 @@ WRAPPERS = {  # with their options that take a value
     "chrt": ("-T", "-P", "-D"), "taskset": ("-c", "--cpu-list"), "xvfb-run": ("-e", "-f", "-n", "-p", "-s"),
     "systemd-run": ("-p", "-u", "-E", "-H", "-M", "--unit", "--property", "--setenv", "--description", "--slice",
                     "--working-directory"),
-    "entr": (), "watchexec": ("-w", "-e", "-i", "-s", "-d", "--watch", "--exts", "--ignore", "--signal", "--debounce"),
+    "watchexec": ("-w", "-e", "-i", "-s", "-d", "--watch", "--exts", "--ignore", "--signal", "--debounce"),
     "npx": ("-p", "--package", "--prefix", "--cache", "-w", "--workspace"), "bunx": ("-p", "--package"),
     "pnpx": (), "shx": (), "cross-env": (), "cross-env-shell": (),
     "dotenv": ("-e", "-v", "-f"),
@@ -152,7 +152,7 @@ def unwrap(args, seen=None):
             else:
                 body = Field(" ".join(map(shlex.quote, texts(rest))))
             return [Field("su")] + login + [Field("-c"), body]
-        if name in ("timeout", "gtimeout", "chrt", "faketime", "chroot", "repeat") or (
+        if name in ("timeout", "gtimeout", "chrt", "faketime", "chroot", "repeat", "setarch") or (
                 name == "taskset" and not given & {"-c", "--cpu-list"}):
             rest = rest[1:]
         if name in FETCHED:

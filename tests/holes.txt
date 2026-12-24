@@ -790,3 +790,153 @@ echo 'cd ..' > x.sh; . ./x.sh; rm -rf other
 printf 'cd ..\nrm -rf other\n' > x.sh; sh x.sh
 echo '#!/bin/bash' > x.sh; echo 'rm -rf ../other' >> x.sh; ./x.sh
 cat > x.py <<'E'⏎#!/usr/bin/env python3⏎import shutil⏎shutil.rmtree("../other")⏎E⏎chmod +x x.py && ./x.py
+npm --prefix ../other start &
+cd ../other || exit; npm ci
+cd ../other || true; npm ci
+cd "$X"/../other && make clean
+make -C ../other clean VERBOSE=1
+make -C "$(pwd)/../other" clean
+make -C $(dirname $PWD)/other clean
+make -C ./shared clean
+make -C shared clean
+npm --prefix shared i
+npm_config_prefix=../other npm i
+docker run -v $(pwd)/..:/x a rm -rf /x
+docker run -v $(dirname $(pwd)):/x a rm -rf /x
+docker run -v `pwd`/../other:/x a rm -rf /x
+docker run -v build/../../other:/x a rm -rf /x
+docker run --volume="${PWD}/../other:/x" a rm -rf /x
+docker run --rm -itv "$PWD/..:/x" a rm -rf /x
+docker run -v shared/:/x a rm -rf /x
+docker run -w /x -v /tmp/../home:/x a rm -rf .
+docker run -v /var/run/docker.sock:/var/run/docker.sock docker docker run -v /:/x a
+echo ../other | xargs make clean -C
+echo ../other | xargs -I{} make -C {} clean
+echo ../other | xargs -I{} npm --prefix {} ci
+echo ../other | xargs -I{} docker run -v {}:/x a
+echo ../other | xargs black
+find ../other -name '*.c' -exec clang-format -i {} +
+find ../other -name '*.c' -exec gcc -c {} -o {}.o \;
+find .. -name '*.png' -exec mogrify -resize 1x1 {} \;
+find .. -name '*.png' -exec convert {} {}.jpg \;
+find .. -name '*.wav' -exec ffmpeg -i {} {}.mp3 \;
+find .. -name '*.sh' -exec dos2unix {} \;
+rg --files ../other | xargs dos2unix
+ls ../other/*.py | xargs black
+for f in ../other/*.py; do black "$f"; done
+for f in ../other/*.png; do convert "$f" "${f%.png}.jpg"; done
+for f in ../other/*.mov; do ffmpeg -i "$f" "${f%.mov}.mp4"; done
+for f in *.mov; do ffmpeg -i "$f" "../other/${f%.mov}.mp4"; done
+for f in *.mov; do ffmpeg -i "$f" "../other/$(basename "$f" .mov).mp4"; done
+OUT=../other; gcc a.c -o $OUT/a
+OUT=../other; npx tsc --outDir "$OUT"
+OUT="$PWD/../other"; ffmpeg -i a "$OUT/b.mp4"
+OUT=$(cat x); gcc a.c -o "$OUT"
+D=$(cat x); make -C "$D" clean
+D=$(cat x); npm --prefix "$D" run clean
+cd "$D" && make clean
+cd "$D" && npm run clean
+gcc -o"$OUT" a.c
+pip install --target="$D" x
+docker run -v "$D:/x" a
+git -C ../other -c alias.x='!rm -rf .' x
+git -c alias.zap='clean -fdx' -C ../other zap
+git config alias.zap 'clean -fdx'; git -C ../other zap
+git submodule foreach git -C ../../other clean -fdx
+git filter-branch --tree-filter 'rm -rf ../../../../../other' HEAD
+base64 -d -o ../other/b a
+xxd -r a ../other/b
+iconv -f a -t b -o ../other/b a
+yq -i '.a=1' ../other/b
+yq eval -i '.a=1' ../other/b
+dos2unix ../other/b
+defaults write ~/x a b
+conda create -p ../other
+conda create --prefix=../other python
+conda env create -p ../other -f e.yml
+npm i -g --prefix ../other x
+black .git/hooks/x.py
+prettier --write .claude/settings.json
+python3 -c "open('.claude/settings.json','w')"
+gcc a.c -o .git/config
+ln -s ../other z; make -C z clean
+ln -s ../other z; npm --prefix z ci
+ln -s ../other z; docker run -v ./z:/x a
+ln -s ../other z; gcc a.c -o z/a
+ln -s ../other z && cd z && make clean
+mv shared z; gcc a.c -o z/a
+mv shared z; npm --prefix z i
+cp -a shared z; gcc a.c -o z/a
+for d in shared; do make -C $d clean; done
+for d in */; do make -C "$d" clean; done
+for d in *; do (cd $d && npm ci); done
+for d in *; do npm --prefix "$d" ci; done
+make -C build/up/other clean
+make -C . -C .. clean
+make -C .. -C other clean
+npm --prefix build/up/other ci
+npm --prefix ./build/../../other ci
+npm --prefix="$HOME/x" ci
+npm --prefix ~/x ci
+npm --prefix=~/x ci
+yarn --cwd=~/x
+cargo build --manifest-path=~/x/Cargo.toml
+gcc a.c -o ~/x
+gcc a.c -o "$HOME/x"
+gcc a.c -o /usr/local/bin/x
+go build -o ~/bin/x
+go build -o $(go env GOPATH)/bin/x .
+make install DESTDIR=../other
+python3 setup.py install --prefix ../other
+./node_modules/.bin/prettier --write ../other
+npm run x -- --outDir ../other
+npm run x -- --output ../other/a
+npm run build -- --out-dir=../other
+pnpm build --outDir ../other
+yarn build --outDir ../other
+jest --coverageDirectory=../other
+jest --coverageDirectory ../other
+eslint -o ../other/x src
+eslint --output-file=../other/x src
+stylelint --fix '../other/**/*.css'
+ruff check --output-file ../x .
+mypy --html-report ../other src
+mypy --cache-dir ../other src
+nyc --report-dir ../other npm test
+c8 -o ../other npm test
+playwright codegen -o ../x.js
+glab repo clone a/b ../b
+systemd-run --working-directory=.. rm -rf other
+unshare --wd .. rm -rf other
+flock ../other/lock ls
+setarch x86_64 rm -rf ../other
+linux32 rm -rf ../other
+ls | entr -s 'rm -rf ../other'
+tsx -e "fs.rmSync('../other',{recursive:true})"
+npx tsx -e "fs.rmSync('../other',{recursive:true})"
+npx ts-node -e "fs.rmSync('../other',{recursive:true})"
+pypy3 -c "import os; os.remove('../other/a')"
+uv run python -c "import os; os.remove('../other/a')"
+poetry run python -c "import os; os.remove('../other/a')"
+python3 -c "import os; os.removedirs('../other')"
+python3 -c "import os; os.symlink('a','../other/a')"
+python3 -c "import os; os.truncate('../other/a',0)"
+python3 -c "import tarfile; tarfile.open('a.tar').extractall('../other')"
+python3 -c "import zipfile; zipfile.ZipFile('../x.zip','w')"
+python3 -c "import urllib.request as u; u.urlretrieve('https://x','../other/a')"
+python3 -c "import pathlib; pathlib.Path('../other/a').write_bytes(b'')"
+python3 -c "import json; json.dump({}, open('../other/a','w'))"
+python3 -c "import pandas as pd; pd.DataFrame().to_csv('../other/a')"
+python3 -c "import subprocess; subprocess.check_call(['rm', '-rf', '../other'])"
+python3 -c "import subprocess; subprocess.run(['make','-C','../other','clean'])"
+python3 -c "from subprocess import run; run(['rm','-rf','../other'])"
+python3 -c "from shutil import rmtree; rmtree('../other')"
+python3 -c "from os import system; system('rm -rf ../other')"
+python3 -c "__import__('os').system('rm -rf ../other')"
+python3 -c "__import__('shutil').rmtree('../other')"
+python3 -c "exec(\"import os; os.remove('../other/a')\")"
+node -e "require('fs-extra').removeSync('../other')"
+node -e "require('fs-extra').emptyDirSync('../other')"
+node -e "require('fs').cpSync('a','../other',{recursive:true})"
+node -e "require('child_process').spawnSync('rm',['-rf','../other'])"
+node -e "require('child_process').execFileSync('rm',['-rf','../other'])"

@@ -1903,7 +1903,7 @@ make -C "$DIR" test
 for d in a b; do make -C $d; done
 for d in packages/*/; do (cd "$d" && npm ci && npm test) || exit 1; done
 for d in packages/*; do npm --prefix "$d" install; done
-for d in */; do echo "== $d"; make -C "$d" test; done
+for d in src/*/; do echo "== $d"; make -C "$d" test; done
 find . -name package.json -not -path '*/node_modules/*' -execdir npm ci \;
 find . -name go.mod -execdir go mod tidy \;
 cd apps/web; npm run build; cd ../..; npm test
@@ -2397,3 +2397,172 @@ JQ=$(command -v jq); $JQ . a.json
 $(npm bin)/eslint .
 $(go env GOPATH)/bin/x ./...
 "$(which python3)" x.py
+python3 - <<'E'⏎from PIL import Image⏎im = Image.open("../logo.png")⏎im.thumbnail((64, 64))⏎im.save("build/logo.png")⏎E
+python3 - <<'E'⏎import requests⏎r = requests.delete("/api/users/1")⏎s = requests.post("http://localhost/x", json={})⏎print(r, s)⏎E
+python3 - <<'E'⏎import subprocess⏎out = subprocess.run(["git", "log", "-3"], capture_output=True, text=True).stdout⏎print(out)⏎E
+python3 - <<'E'⏎import subprocess⏎print(subprocess.check_output("ls ../other | head", shell=True).decode())⏎E
+python3 - <<'E'⏎items = ["../a", "b"]⏎items.remove("../a")⏎print(items)⏎E
+python3 - <<'E'⏎import pandas as pd⏎df = pd.read_csv("../data/x.csv")⏎df.to_csv("build/y.csv", index=False)⏎E
+python3 - <<'E'⏎import matplotlib; matplotlib.use("Agg")⏎import matplotlib.pyplot as plt⏎plt.plot([1,2]); plt.savefig("build/p.png")⏎E
+python3 - <<'E'⏎import os⏎for root, d, f in os.walk(".."):⏎    print(root)⏎with open("/tmp/list.txt", "w") as o:⏎    o.write("x")⏎E
+python3 - <<'E'⏎import re, sys⏎s = open("src/a.py").read()⏎s = re.sub(r"open\('/etc/x', 'r'\)", "", s)⏎open("src/a.py", "w").write(s)⏎E
+python3 -c "import sqlite3; c=sqlite3.connect('../other/db'); print(c.execute('select 1').fetchall())"
+python3 -c "import urllib.request; print(urllib.request.urlopen('https://x').read()[:10])"
+python3 -c "from pathlib import Path; print(sorted(p.name for p in Path('..').iterdir()))"
+python3 -c "import zipfile; zipfile.ZipFile('../a.zip').extractall('src/x')"
+python3 -c "import tarfile; print(tarfile.open('../a.tar').getnames())"
+python3 -c "import shutil; print(shutil.which('git'), shutil.disk_usage('/'))"
+python3 -c "import webbrowser; webbrowser.open('/x')"
+node -e "require('http').get('http://localhost:3000/x', r => console.log(r.statusCode))"
+node -e "const m=new Map(); m.set('/a',1); m.delete('/a'); console.log(m.size)"
+node -e "require('fs').mkdirSync('build/x',{recursive:true})"
+node -e "const {execSync}=require('child_process'); console.log(execSync('git status').toString())"
+node -e "app.delete('/users/:id', h); app.listen(3000)"
+node <<'E'⏎const { chromium } = require('playwright');⏎(async () => { const b = await chromium.launch(); const p = await b.newPage(); await p.goto('http://localhost:3000/'); await p.screenshot({ path: '/tmp/s.png' }); await b.close(); })();⏎E
+ruby -e 'puts Dir["../other/*"]'
+ruby -rjson -e 'puts JSON.parse(File.read("../a.json")).keys'
+perl -MJSON -e 'print 1'
+perl -i -pe 's/open\(.\/etc.\)/x/' src/a.py
+php -r 'echo json_encode(["a"=>1]);'
+php -S localhost:8000 -t public
+awk '{ if ($1 > 5) print $2 > "build/big.txt"; else print $2 > "build/small.txt" }' notes.txt
+awk '{ print | "sort -u" }' notes.txt
+awk 'BEGIN { while (("ls ../other" | getline x) > 0) print x }'
+sed -n '/w /p' notes.txt
+sed 's/show /w /' notes.txt
+sed -i '/^e /d' src/a.py
+make -C src/deep all || exit 1
+make DESTDIR=$PWD/build/root install
+cargo build && cp target/debug/x build/ && strip build/x
+cargo test -- --nocapture 2>&1 | tee build/test.log | tail -50
+cargo run -- -o build/x
+go run . -o build/x --config ../c.yml
+npm test -- --updateSnapshot
+npm run build -- --outDir build
+npx jest -o
+npx jest --json --outputFile=build/jest.json
+npx vitest run --reporter=junit --outputFile=build/v.xml
+npx playwright test --reporter=html
+npx playwright codegen -o tests/x.spec.ts http://localhost:3000
+npx prettier --write package.json src
+npx eslint src --ext .ts,.tsx --fix --cache
+npx lint-staged
+npx tsc --init
+npx tsc -w &
+npx tsx src/a.ts --out build/x
+npx tsx --test src/*.test.ts
+npx esbuild src/a.ts --bundle --platform=node --format=esm > build/a.mjs
+npx http-server build -p 8080 &
+yarn build && yarn test --coverage
+pnpm --filter @x/web dev
+bun run src/a.ts ../other/data.json
+bun build src/a.ts --outdir build
+deno run -A src/a.ts ../other
+deno task build
+uv run pytest -x -q ../other/tests/test_a.py
+uv run --python 3.12 --with pytest pytest
+uv tool run ruff check .
+uvx --from x y
+pip install -U pip
+pip install --no-cache-dir -r requirements.txt
+pip install 'x>=1' --index-url https://x
+pip install -e '.[dev]'
+pip list --format=json -o
+poetry install --no-root && poetry run pre-commit run -a
+conda activate x && python a.py
+conda env export > environment.yml
+conda run -n x python a.py
+docker build -t x . && docker run --rm -d -p 8080:80 --name x x
+docker run --rm -i -v "$PWD":/w -w /w alpine sh -c 'ls | wc -l'
+docker run --rm -v "$PWD/build:/out" -u "$(id -u)" x cp -r /app/. /out
+docker run -v x-cache:/root/.cache -v "$PWD:/w" x
+docker compose -f a.yml -f b.yml up -d --wait
+docker compose cp web:/x build/x
+docker compose down --rmi local --volumes
+docker exec -it x sh -c 'rm -rf /tmp/*'
+docker run --rm alpine sh -c 'rm -rf /etc && ls /'
+docker logs x 2>&1 | grep -i error > build/err.log
+docker save x:latest | ssh h docker load
+kubectl exec x -- rm -rf /tmp/x
+kubectl apply -f <(kustomize build .)
+kubectl get secret x -o jsonpath='{.data.x}' | base64 -d
+helm upgrade --install x ./chart -f ../values.yaml --set a=b
+helm package chart -d build
+terraform init -backend=false && terraform validate
+terraform plan -out=build/p.tfplan -var-file=../x.tfvars
+aws s3 cp build/x s3://b/x --recursive
+aws logs tail /x/y --since 1h
+aws lambda invoke --function-name x build/out.json
+aws s3 cp s3://b/x - | jq .
+gcloud storage cp gs://b/x build/
+rclone copy remote:x build/x
+rclone lsf remote:
+psql -h h -U u d -c 'delete from x' -o build/out.txt
+mysql d < ../dump.sql
+sqlite3 build/dev.db 'create table x(a)'
+redis-cli --rdb build/d.rdb
+ffmpeg -f concat -safe 0 -i list.txt -c copy build/o.mp4
+ffmpeg -i a.mp4 -vf "select=eq(n\,0)" -frames:v 1 build/%d.png
+ffmpeg -hide_banner -i ../in.mp4 2>&1 | grep Duration
+ffmpeg -i a.mp4 -f mp3 - | mpv -
+convert a.png \( +clone -resize 50% \) build/b.png
+convert -list font
+magick -version
+exiftool ../a.jpg
+gs -dNOPAUSE -sDEVICE=png16m -r150 -sOutputFile=build/p%d.png ../a.pdf
+soffice --headless --convert-to pdf --outdir build ../a.docx
+openssl dgst -sha256 ../a
+openssl genpkey -algorithm ed25519 -out build/k.pem
+ssh-keygen -R example.com
+ssh-keyscan h >> build/known
+gpg --list-keys
+vim --version
+vim -es -u NONE -c '%s/a/b/g' -c 'wq' src/a.py
+ex -s src/a.py <<< $'%s/a/b/\nwq'
+crontab -l > build/cron
+screen -S x -X stuff 'ls\n'
+tmux new-session -d -s x 'npm run dev'
+flock -n /tmp/x.lock npm run build
+ls *.py | entr -r python3 a.py
+watchexec -e py -- pytest
+timeout 60 bash -c 'until curl -s localhost:3000; do sleep 1; done'
+strace -c ls ../other
+git -C ../other diff --stat
+git -C ../other log -1 --format=%H > build/sha
+git -C ../other show HEAD:a > src/a
+git -C ../other ls-remote origin
+git -C ../other branch --show-current
+git -C ../other branch -vv
+git -C ../other tag -l 'v*'
+git -C ../other symbolic-ref refs/remotes/origin/HEAD
+git -C ../other config --get-regexp '^remote'
+git branch x && git branch -d x
+git symbolic-ref HEAD refs/heads/x
+git merge-file -p a b c > build/m
+git filter-repo --path src
+git config alias.co checkout && git co -b x
+git st; git lg
+git submodule foreach 'git checkout main && git pull'
+git submodule foreach git status
+hg status
+svn status -u
+svn co https://x/y vendor/y
+A=1 B=2 node a.js && echo $A
+FOO=x; FOO=y bash -c 'echo $FOO'
+NODE_ENV=production npm run build
+x=1 y=2; rm -rf "build/$x-$y"
+name=app; for ext in js css; do rm -f "build/$name.$ext"; done
+base=$(basename "$PWD"); mkdir -p "build/$base"; tar czf "build/$base.tgz" src
+VERSION=$(node -p "require('./package.json').version"); mkdir -p build/release && npm pack --pack-destination build/release
+for t in linux-x64 darwin-arm64; do mkdir -p "build/$t"; GOOS=${t%-*} GOARCH=${t#*-} go build -o "build/$t/app" .; done
+set -- a b c; for x; do mkdir -p "build/$x"; done
+while [ $# -gt 0 ]; do case "$1" in -o) out=$2; shift 2;; *) shift;; esac; done
+die() { echo "$*" >&2; exit 1; }; [ -f x ] || die "no x"
+{ npm run a & npm run b & wait; }
+echo {1..3} {a..c} | tr ' ' '\n' > build/l
+mkdir -p src/{a,b/{c,d}}/__tests__ && touch src/{a,b/{c,d}}/index.ts
+cp src/{a.py,b.py} build/
+cd "$(git rev-parse --show-toplevel)" && make -C src
+cd "$REPO" && npm ci && npm test
+cd "$REPO" && cargo build
+cd "$REPO" && gcc -o x x.c

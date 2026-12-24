@@ -135,9 +135,9 @@ class Programs:
         writes = what in LOSES | ADDS
         if what in READS_WITHOUT:
             allowed, needed = READS_WITHOUT[what]
-            writes = first not in allowed if allowed else has(found, *needed) or bool(plain_args) and not (
-                what == "branch" and has(found, "-a", "-r", "-v", "-vv", "-l", "--list", "--contains", "--no-contains", "--merged",
-                                         "--no-merged", "--points-at", "--show-current"))
+            writes = first not in allowed if allowed else has(found, *needed) or bool(plain_args) and not has(
+                found, "-a", "-r", "-v", "-vv", "-l", "-n", "--list", "--contains", "--no-contains", "--merged", "--no-merged",
+                "--points-at", "--show-current", "--verify")
         if what == "symbolic-ref":
             writes = len(plain_args) > 1 or has(found, "-d", "--delete")
         folders = [value for option, value in places if option == "-C"]
@@ -252,6 +252,9 @@ class Programs:
         if rest and plain(rest[0]) == "create":  # git bundle create FILE
             for target in rest[1:2]:
                 self.saves(git_at(target, here), state)
+
+    def run_glab(self, args, state):
+        return self.run_gh(args, state)
 
     def run_gh(self, args, state):
         first, rest = [plain(arg) for arg in args[:2]], list(args[2:])
@@ -567,8 +570,18 @@ class Programs:
         text = " ".join(arg.source if isinstance(arg, Mystery) else arg.text for arg in rest)
         self.command_text(Mystery(text) if any(isinstance(arg, Mystery) for arg in rest) else Field(text), state)
 
+    def run_entr(self, args, state):
+        found, rest = options_first(args)
+        if has(found, "-s"):
+            for body in rest[:1]:
+                self.command_text(body, state)
+        else:
+            self.launch(rest, state)
+
     def run_flock(self, args, state):
         _, rest = options_first(args, "-w", "-E", "--timeout", "--wait", "--conflict-exit-code")
+        if rest and not (plain(rest[0]) or "").isdigit():
+            self.writes(rest[0], state)  # it makes the lock if there is none
         rest = rest[1:]
         if rest and plain(rest[0]) in ("-c", "--command"):
             for body in rest[1:2]:

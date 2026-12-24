@@ -57,13 +57,13 @@ SAME = {"gmake": "make", "mvnw": "mvn", "gradlew": "gradle", "tofu": "terraform"
         "python3": "python", "pypy": "python", "nodejs": "node", "mariadb-dump": "mysqldump", "xelatex": "pdflatex",
         "lualatex": "pdflatex", "latexmk": "pdflatex", "goimports": "gofmt", "gofumpt": "gofmt", "shfmt": "gofmt",
         "podman": "docker", "nerdctl": "docker", "finch": "docker", "docker-compose": "docker", "oc": "kubectl",
-        "magick": "convert", "unix2dos": "dos2unix", "tiged": "degit"}
+        "tsx": "node", "ts-node": "node", "c8": "nyc", "magick": "convert", "unix2dos": "dos2unix", "tiged": "degit"}
 READS = {"--dry-run", "--dry_run", "--help", "--version", "--list"}
 
 # Options that name a file or folder to write. `-o`, `--output` and other names that say so count for every program
 # that is not in OTHER_O, but only the ones here have to be clear.
 OUTPUTS = {
-    "gcc": "-o", "ld": "-o", "as": "-o", "strip": "-o", "rustc": "-o --out-dir", "swiftc": "-o", "ghc": "-o -outputdir", "nasm": "-o",
+    "mypy": "--html-report --cache-dir --txt-report --xml-report", "nyc": "--report-dir --reports-dir --temp-dir", "gcc": "-o", "ld": "-o", "as": "-o", "strip": "-o", "rustc": "-o --out-dir", "swiftc": "-o", "ghc": "-o -outputdir", "nasm": "-o",
     "cargo": "--target-dir --root", "go": "-o -coverprofile -cpuprofile -memprofile", "javac": "-d -s -h", "kotlinc": "-d",
     "scalac": "-d", "uv": "-t --target --prefix -o --output-file", "gem": "-i --install-dir -n --bindir",
     "pip": "-t --target --prefix --root -d --dest --src -w --wheel-dir --log --report",
@@ -135,15 +135,17 @@ REMOVES = code(r"\b(?:rmtree|unlink|unlinkSync|os\.remove|fs\.remove|removeSync|
                r"\s*\(?\s*@")
 WRITES = [code(form) for form in (
     r"\b(?:writeFile|writeFileSync|appendFile|appendFileSync|truncate|truncateSync|mkdir|mkdirSync|makedirs|mkdir_p|mkpath"
-    r"|file_put_contents|createWriteStream|writeTextFile|writeTextFileSync|File\.write|IO\.write|FileUtils\.touch)\s*\(?\s*@",
+    r"|file_put_contents|createWriteStream|writeTextFile|writeTextFileSync|File\.write|IO\.write|FileUtils\.touch"
+    r"|extractall|emptyDirSync|ensureDirSync|outputFileSync|to_(?:csv|json|excel|parquet)|savefig|\.save)\s*\(?\s*@",
     r"\b(?:open|fopen|openSync|File\.new|ZipFile)\s*\(\s*@\s*,\s*(?:mode\s*=\s*)?['\"][rbt]*[wax+]",
     r"\bPath\(\s*@\s*\)\s*\.\s*(?:write_text|write_bytes|touch|mkdir|open\(\s*['\"][rbt]*[wax+])",
     r"\bopen\s*\(?[^;,()]*,\s*['\"]\+?>>?['\"]\s*,\s*@")]
 REMOVES_PATH = code(r"\bPath\(\s*@\s*\)\s*\.\s*(?:unlink|rmdir)\b")
-MOVES = code(r"\b(rename|renames|renameSync|move|copy|copy2|copyfile|copytree|copyFile|copyFileSync|cpSync|symlink|symlinkSync)"
+MOVES = code(r"\b(rename|renames|renameSync|move|copy|copy2|copyfile|copytree|copyFile|copyFileSync|cpSync|symlink|symlinkSync"
+             r"|urlretrieve)"
              r"\s*\(\s*@\s*,\s*@")
-RUNS = code(r"\b(?:system|popen|execSync|child_process\.exec|shell_exec|getoutput|(?:subprocess|sp)\.\w+)\s*\(?\s*@")
-RUNS_LIST = re.compile(r"\b(?:subprocess|sp)\.\w+\(\s*\[([^][()]*)\]|\b(?:spawnSync|spawn|execFileSync|execFile)\(\s*(['\"][^)]*)\)")
+RUNS = code(r"\b(?:system|popen|execSync|child_process\.exec|shell_exec|getoutput|Popen|check_call|check_output|(?:subprocess|sp)\.\w+)\s*\(?\s*@")
+RUNS_LIST = re.compile(r"\b(?:run|call|Popen|check_call|check_output)\(\s*\[([^][()]*)\]|\b(?:spawnSync|spawn|execFileSync|execFile)\(\s*(['\"][^)]*)\)")
 ONE = code("@")
 SQL_WRITES = re.compile(r"\b(insert\s+(or|into)|update\s+\w|delete\s+from|drop\s|create\s|alter\s|replace\s+into|vacuum"
                         r"|reindex)|\.(import|restore|read)\b", re.I)
@@ -238,8 +240,15 @@ class Tools:
         if isinstance(target, Mystery):
             if sure:
                 self.known(target, "write to")
-        elif target.text and (state.folders is not None or target.text.startswith("/")) and not re.match(r"\w+://", target.text):
+            return
+        target = self.from_home(target)
+        if target.text and (state.folders is not None or target.text.startswith("/")) and not re.match(r"\w+://", target.text):
             self.arrive(target, state)
+
+    def from_home(self, target):
+        """The shell leaves `--prefix=~/x` as it is, but some programs then read `~` themselves."""
+        home = self.policy.environment.get("HOME")
+        return Field(home) + target.part(1) if target.text.startswith("~/") and home else target
 
     def there(self, target, state):
         """Does this name stand for something that is there, or that this command makes a link of?"""
@@ -247,9 +256,17 @@ class Tools:
             return False
         return any(os.path.lexists("/" + "/".join(place)) or place in self.made for place in self.spots(target, state, core.STAY))
 
-    def touches(self, target, state, verb):
-        """A file or folder in which a program may change anything, but not a guarded file that is named."""
+    def touches(self, target, state, verb, folders=False):
+        """A file or folder in which a program may change anything, but not a guarded file that is named.
+
+        `folders` says that the program goes to the folders that a glob stands for, also through a link.
+        """
         if isinstance(target, Mystery) or not target.text or state.folders is None and not target.text.startswith("/"):
+            return
+        target = self.from_home(target)
+        if target.has_glob() and folders and "**" not in target.text:
+            for one in self.now(target, state):
+                self.touches(one, state, verb)
             return
         if target.has_glob():
             lead = target.text[: min(i for i in target.active if target.text[i] in "*?[")]
@@ -288,7 +305,7 @@ class Tools:
             if sure:
                 self.touches(Field("."), state.copy(folders=sure), verb)
         for place in places:
-            self.touches(place, state, verb)
+            self.touches(place, state, verb, folders=True)
 
     def edits(self, name, args, state):
         needed, _, stops = EDITS[name].partition("/")
@@ -546,6 +563,14 @@ class Tools:
                 self.any_program(args[0].text, args[1:], state)
                 return True
         self.code_in_file(args, state)
+        if any(plain(arg) == "install" for arg in args):  # setup.py
+            for target in named(args, {"--prefix", "--root", "--home", "--install-lib"}):
+                self.writes(target, state)
+
+    def tool_make(self, args, state):
+        for arg in args:
+            if (plain(arg) or "").startswith("DESTDIR="):
+                self.writes(arg.part(8), state)
 
     def tool_zipfile(self, args, state):
         """`python3 -m zipfile -e a.zip FOLDER`"""

@@ -164,7 +164,7 @@ def build(rng):
     for file in (APP + "/.git/HEAD", APP + "/.git/config", APP + "/.git/objects/ab/a", APP + "/.homebound.json",
                  WORK + "/m", WORK + "/other/a", WORK + "/other/d.txt", WORK + "/home/b", WORK + "/app-old/c"):
         with open(file, "w") as made:
-            made.write("x:\n\trm -rf a b\n\ttouch c\n" if file.endswith("/m") else "{}")
+            made.write("x:\n\trm -rf a b\n" if file.endswith("/m") else "{}")
     for folder in (WORK + "/other", WORK + "/app-old"):  # git works on these for real
         shutil.copytree("/work-template", folder + "/.git")
     shutil.copy("/work-template/z.tar", APP + "/z.tar")

@@ -311,10 +311,12 @@ class Shell(Programs, Tools, Values):
         return self.loop(state, once)
 
     def do_for(self, node, state):
-        values = None
-        if node.words is not None:
+        values, words = None, node.words
+        if words is None and node.name.isidentifier():  # `for x; do` goes through what "$@" holds
+            words = [Word([Var("@[@]", True)], '"$@"')]
+        if words is not None:
             values = set()
-            for word in node.words:
+            for word in words:
                 for fields in self.expand(word, state):
                     values = None if values is None or any(isinstance(f, Mystery) for f in fields) else (
                         values | {field.one_at_a_time() for field in fields})
