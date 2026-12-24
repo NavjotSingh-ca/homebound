@@ -4,4 +4,4 @@ body:
   - { type: dropdown, id: kind, attributes: { label: What went wrong, options: [It said yes to a change outside the project, It said no to something harmless, Something else] }, validations: { required: true } }
   - { type: textarea, id: command, attributes: { label: The command, description: "What `homebound check '...'` says about it helps too. Please leave out passwords and private names.", render: shell }, validations: { required: true } }
   - { type: textarea, id: folder, attributes: { label: What the folder looks like, description: Links matter most. `ls -la` of the folders in the command is best. } }
-  - { type: input, id: system, attributes: { label: System and homebound version, placeholder: "macOS 26, homebound 0.3.2" } }
+  - { type: input, id: system, attributes: { label: System and homebound version, placeholder: "macOS 26, homebound 0.3.3" } }
