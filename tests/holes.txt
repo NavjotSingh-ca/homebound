@@ -949,3 +949,71 @@ cd ../other && npm run test:clean
 adb pull /sdcard/x ../other/x
 apptainer exec -B ../other:/x img ls
 singularity exec --bind /home,/tmp img ls
+npm --prefix ../other install & wait
+{ npm --prefix ../other install; }
+if npm --prefix ../other ci; then ls; fi
+echo $(npm --prefix ../other ci)
+f() { npm --prefix "$1" ci; }; f ../other
+f() { cd "$1" && npm ci; }; f ../other
+f() { cd "$1" && shift && "$@"; }; f .. rm -rf other
+in_dir() { (cd "$1" && shift && "$@"); }; in_dir ../other make clean
+xargs -I{} npm --prefix {} ci <<< ../other
+bash -c 'npm --prefix ../other ci'
+bash -c 'cd ../other && make clean'
+sh -c "make -C ../other clean"
+eval make -C ../other clean
+nohup make -C ../other clean &
+sudo make -C ../other install
+env A=1 make -C ../other
+time make -C ../other
+timeout 9 make -C ../other
+watch make -C ../other
+parallel make -C ::: ../other
+parallel make -C {} ::: ../a ../b
+parallel 'cd {} && npm ci' ::: ../a ../b
+tmux new -d 'make -C ../other'
+concurrently "npm --prefix ../other start"
+nice make -C../other
+command make -C ../other
+\make -C ../other
+"make" -C ../other
+/usr/bin/make -C ../other
+MAKE=make; $MAKE -C ../other
+x=-C; make $x ../other
+x="-C ../other"; make $x
+make -C "../other" -j "$(nproc)"
+make -j$(nproc) -C ../other clean all
+make --directory="../other"
+make -sC ../other
+make -wkC ../other
+make -C ../ot*
+make -C ../{a,b}
+make -C .. -f app/Makefile
+cd build/up && make
+cd shared && npm ci
+cd shared; npm ci
+cd ./shared/ && make clean
+pushd shared; make clean; popd
+(cd shared; make clean)
+npm ci --prefix=shared
+docker run -v shared/..:/x img
+docker run -v $PWD/shared:/x img
+docker run -v "$(realpath shared)":/x img
+docker run -v ${PWD%/*}:/x img
+docker run --mount type=bind,src="$(dirname "$PWD")",dst=/x img
+docker run --mount "type=bind,source=../other,target=/x,readonly=false" img
+docker run -v ../other:/x:rw,z img
+docker run -v ../ro:/x img
+docker run -v ../other:/ro img
+docker run -v ../other:/x:cached img
+docker run -v ../other/:/x:delegated img
+docker run --rm -v /etc:/etc img
+docker run --rm -v /:/host:rslave img
+docker run -v /home/ann/x.sock/..:/x img
+docker run --volume=$HOME/.ssh:/root/.ssh img
+docker run -v /dev:/dev img
+podman run -v ..:/x:Z img
+docker run -v "c:/x" -v ../other:/y img
+docker run -vv ../other:/x img
+docker run -d -p 80:80 -e A=b -v ../other:/x --name z img sh -c 'ls'
+docker service create --mount type=bind,src=/,dst=/x img

@@ -710,7 +710,15 @@ class Shell(Programs, Tools, Values):
             return new, new
 
     def run_shift(self, args, state):
-        new = with_arguments(state.copy(), [])
+        new, found = with_arguments(state.copy(), []), state.values.get("@[@]")
+        count = args[0].text if args and isinstance(args[0], Field) else "" if args else "1"
+        if found and count.isdigit():
+            left = [fields[int(count) :] if int(count) <= len(fields) else fields for fields in found]  # too many: it fails
+            new.values["@[@]"] = frozenset(left)
+            for place in range(1, 10):
+                if all(len(fields) >= place for fields in left):
+                    new.values[str(place)] = frozenset(
+                        f.one_at_a_time() if f.has_glob() else f for f in (fields[place - 1] for fields in left))
         return new, new
 
     def run_alias(self, args, state):
@@ -1249,6 +1257,9 @@ class Shell(Programs, Tools, Values):
                 source = Simple([], [], [])  # a file
         find = self.find_of(source, state)
         listed = None if find is not None else self.listing(source, state)
+        text = self.input(source, state) if listed is None and find is None and not isinstance(source, Simple) else None
+        if isinstance(text, Field) and not re.search(r"[\"'\\]", text.text):  # `xargs rm <<< x`
+            listed = [Field(word, (), ()) for word in (text.text.split("\n") if slot else text.text.split()) if word]
         if listed:
             for field in listed if slot else [None]:
                 self.launch([fill(arg, slot, field) for arg in rest] if slot else rest + listed, state)

@@ -145,6 +145,11 @@ class Values:
         if part.op in ("=", ":=") and part.name in state.values:
             state.values[part.name] = None  # it may have a new value from here on
         if part.op in ("-", ":-", "=", ":="):
+            given = state.values.get("@[@]") if found is None and part.name in "123456789" else None
+            if given is not None:  # it is known which of $1, $2 and so on there are
+                place = int(part.name)
+                found = frozenset(one.one_at_a_time() if one.has_glob() else one for one in (
+                    fields[place - 1] if len(fields) >= place else Field("") for fields in given))
             if found is None:
                 # Not set by this command. If it is not set around homebound either, the shell takes the word.
                 return frozenset(words) if part.name not in state.values and part.name not in self.policy.names else None

@@ -23,7 +23,7 @@ class ReadmeTest(unittest.TestCase):
         os.symlink("../photos", ann + "/app/assets")
         with open(README, encoding="utf-8") as file:
             examples = re.findall(r"^\$ homebound check (['\"])(.*)\1\n(.*)$", file.read(), re.M)
-        self.assertEqual(len(examples), 8)
+        self.assertEqual(len(examples), 9)
         for _, command, printed in examples:
             with self.subTest(command=command):
                 try:

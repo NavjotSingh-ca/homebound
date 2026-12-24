@@ -357,6 +357,7 @@ remove() { rm -rf "$1"; }; remove ../other
 remove() { rm -rf "$1"; }; remove
 remove() { shift; rm -rf "$1"; }; remove build ../other
 set -- ../other; rm -rf "$1"
+set -- ../other a; shift 3; rm -rf "$@"
 select d in build ../other; do rm -rf "$d"; done
 x=$(( $(rm -rf ../other) + 1 ))
 cp src/a.py ../other/!(x)

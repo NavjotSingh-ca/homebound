@@ -2590,3 +2590,7 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/x.XXXX"); rm -rf "$T"
 mktemp build/x.XXXX
 apptainer exec -B ../other:/x:ro img ls
 singularity exec img tool --output /x
+f() { local d=${1:-build}; rm -rf "$d"; mkdir "$d"; }; f; f src/x
+f() { local d=${1:-build}; rm -rf "$d"; mkdir "$d"; }; f src/x
+in_dir() { (cd "$1" && shift && "$@"); }; in_dir src rm -rf x
+xargs rm -rf <<< build

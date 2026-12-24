@@ -296,6 +296,8 @@ class Tools:
             return
         verb = "run `%s` in" % " ".join([name] + [word for word in said[:1] if word not in ("", "none") and len(word) < 30])
         places = named(args, set(options)) + (words if name == "tsc" else words[1:2] if name in ("next", "vite", "astro") else [])
+        if name in ("make", "ninja"):
+            places += self.last_flag(args, "C")  # `make -wkC FOLDER`
         loses = any(re.search(r"clean|prune|purge|destroy|remove|uninstall", word) for word in said)
         if any(isinstance(place, Mystery) for place in places):
             if loses:
@@ -467,7 +469,7 @@ class Tools:
         """What runs in a container is up to it, but a folder of this computer that it may write to is not."""
         words = [arg.text for arg in words_in(args, ("-c", "--context", "-H", "--host", "-l", "--log-level", "-f", "--file", "-p",
                                                      "--project-name", "--profile", "--env-file")) if isinstance(arg, Field)]
-        what = next((word for word in words if word not in ("container", "image", "compose", "buildx", "builder")), None)
+        what = next((word for word in words if word not in ("container", "image", "compose", "buildx", "builder", "service")), None)
         if what in ("run", "create"):
             for value in named(args, {"-v", "--volume"} | {"-" + letter + "v" for letter in "dit"}) + self.last_flag(args, "v"):
                 self.mount(value, state)
