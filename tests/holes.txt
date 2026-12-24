@@ -940,3 +940,12 @@ node -e "require('fs-extra').emptyDirSync('../other')"
 node -e "require('fs').cpSync('a','../other',{recursive:true})"
 node -e "require('child_process').spawnSync('rm',['-rf','../other'])"
 node -e "require('child_process').execFileSync('rm',['-rf','../other'])"
+sshpass -p x scp h:x ../other/x
+sshpass -p x rsync -a h:x ../other/
+docker run --cidfile ../x img
+docker compose run -v ../other:/x img
+cd ../other && npm test -- -u && npm install
+cd ../other && npm run test:clean
+adb pull /sdcard/x ../other/x
+apptainer exec -B ../other:/x img ls
+singularity exec --bind /home,/tmp img ls

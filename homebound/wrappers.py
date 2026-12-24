@@ -6,7 +6,8 @@ import shlex
 from .parts import Field, Mystery, Refuse
 
 WRAPPERS = {  # with their options that take a value
-    "noglob": (), "repeat": (), "nocorrect": (), "eatmydata": (), "rlwrap": (), "linux32": (), "linux64": (), "setarch": (), "torsocks": (), "torify": (), "dbus-run-session": (),
+    "noglob": (), "repeat": (), "nocorrect": (), "eatmydata": (), "rlwrap": (), "sshpass": ("-p", "-f", "-d", "-P"),
+    "linux32": (), "linux64": (), "setarch": (), "torsocks": (), "torify": (), "dbus-run-session": (),
     "proxychains": ("-f",), "proxychains4": ("-f",), "ssh-agent": ("-a", "-E", "-t"), "xcrun": ("--sdk", "--toolchain"),
     "systemd-inhibit": (), "faketime": ("-f",), "chroot": ("--userspec", "--groups"), "dotenvx": ("-f", "--env-file"),
     "sudo": ("-u", "-g", "-h", "-p", "-C", "-T", "-U", "-D", "-R", "-r", "-t", "--user", "--group", "--prompt", "--host",

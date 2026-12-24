@@ -111,7 +111,7 @@ def main(arguments=None):
             shell.check_path(given.file, "write to")
         else:
             shell.check(given.command)
-    except (Refuse, core.Unclear) as reason:
+    except (Refuse, core.Unclear, RecursionError) as reason:
         print("no: %s" % reason)
         return 1
     print("yes")

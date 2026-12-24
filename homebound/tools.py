@@ -16,7 +16,7 @@ from .wrappers import take_options
 # first words with which they only read, or work somewhere of their own. "none" stands for no word at all, and a list
 # that starts with "only" holds the words with which they do change something there.
 NODE = ("none ls list ll la view v info show outdated audit why explain help root bin prefix ping whoami search doctor fund query "
-        "sbom docs repo bugs config login logout cache licenses store -g --global")
+        "sbom docs repo bugs config login logout cache licenses store test t run_test run_lint run_typecheck -g --global")
 WORKERS = {
     "npm": ("--prefix -C", NODE), "pnpm": ("-C --dir --prefix", NODE), "yarn": ("--cwd", NODE[5:] + " versions global"),
     "bun": ("--cwd", "only install i ci add a remove rm update build link unlink patch run"),
@@ -57,7 +57,7 @@ SAME = {"gmake": "make", "mvnw": "mvn", "gradlew": "gradle", "tofu": "terraform"
         "python3": "python", "pypy": "python", "nodejs": "node", "mariadb-dump": "mysqldump", "xelatex": "pdflatex",
         "lualatex": "pdflatex", "latexmk": "pdflatex", "goimports": "gofmt", "gofumpt": "gofmt", "shfmt": "gofmt",
         "podman": "docker", "nerdctl": "docker", "finch": "docker", "docker-compose": "docker", "oc": "kubectl",
-        "tsx": "node", "ts-node": "node", "c8": "nyc", "magick": "convert", "unix2dos": "dos2unix", "tiged": "degit"}
+        "apptainer": "singularity", "tsx": "node", "ts-node": "node", "c8": "nyc", "magick": "convert", "unix2dos": "dos2unix", "tiged": "degit"}
 READS = {"--dry-run", "--dry_run", "--help", "--version", "--list"}
 
 # Options that name a file or folder to write. `-o`, `--output` and other names that say so count for every program
@@ -88,6 +88,9 @@ GUESSED = set("-o -out -outdir -output -output-directory --output --out --outfil
               "--basetemp --result-file --save-dir".split())
 OTHER_O = {"grep", "egrep", "fgrep", "zgrep", "rg", "ag", "ack", "ssh", "sshfs", "ls", "od", "nm", "hexdump", "test", "[", "ps", "mount",
            "lsof", "set", "kubectl", "aws", "gcloud", "az", "pip", "docker"}
+
+# What these are told is for another computer or a container, so an `--output /x` in there means nothing here.
+ELSEWHERE = {"ssh", "mosh", "heroku", "fly", "flyctl", "vagrant", "multipass", "lxc", "incus", "minikube", "limactl", "ansible"}
 
 # Programs that change the files or folders they are given, with the options that make them do so, if they need one, and
 # after a "/" the ones that stop them.
@@ -207,7 +210,7 @@ class Tools:
         """Any program that has no method of its own."""
         name, args = tool_name(name), list(args)
         method = getattr(self, "tool_" + name.replace("-", "_"), None)
-        if method and method(args, state):
+        if name in ELSEWHERE or method and method(args, state):
             return
         first = words_in(args, OUTPUTS.get(name, "").split() + WORKERS.get(name, ("",))[0].split())
         if name in WORKERS:
@@ -242,7 +245,7 @@ class Tools:
                 self.known(target, "write to")
             return
         target = self.from_home(target)
-        if target.text and (state.folders is not None or target.text.startswith("/")) and not re.match(r"\w+://", target.text):
+        if target.text not in ("", "-") and (state.folders is not None or target.text.startswith("/")) and not re.match(r"\w+://", target.text):
             self.arrive(target, state)
 
     def from_home(self, target):
@@ -473,6 +476,11 @@ class Tools:
                 source = re.search(r"(?:^|,)(?:source|src)=([^,]*)", text)
                 if source and "type=bind" in text and not re.search(r",(ro|readonly)(=true|=1)?(,|$)", text):
                     self.mount(Mystery(text) if isinstance(value, Mystery) else Field(source[1] + ":/"), state)
+            for target in named(args, {"--cidfile"}):
+                self.writes(target, state)
+            return True
+        elif what == "exec":
+            return True
         elif what == "cp":
             rest = words_in(args)
             if len(rest) > 2 and isinstance(rest[-1], Field) and rest[-1].text != "-" and ":" not in rest[-1].text.split("/")[0]:
@@ -483,6 +491,18 @@ class Tools:
                     place = re.search(r"(?:^|,)dest=([^,]*)", value.text)
                     self.writes(Field(place[1]) if place else value, state)
             return True
+
+    def tool_singularity(self, args, state):
+        for value in named(args, {"-B", "--bind"}):
+            for one in [value] if isinstance(value, Mystery) else [Field(text) for text in value.text.split(",")]:
+                self.mount(one if isinstance(one, Mystery) or ":" in one.text else one + ":/", state)
+        return True
+
+    def tool_adb(self, args, state):
+        rest = words_in(args, ("-s", "-t", "-H", "-P"))
+        if rest[:1] == [Field("pull")] and len(rest) > 2:
+            self.writes(rest[-1], state)
+        return True
 
     @staticmethod
     def last_flag(args, letter):
@@ -508,6 +528,8 @@ class Tools:
 
     def tool_kubectl(self, args, state):
         rest = words_in(args, ("-n", "-c", "--namespace", "--container", "--context"))
+        if rest and rest[0] in (Field("exec"), Field("run"), Field("debug")):
+            return True
         if rest and rest[0] == Field("cp") and len(rest) > 2 and isinstance(rest[2], Field) and ":" not in rest[2].text:
             self.arrive(rest[2], state)
 

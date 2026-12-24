@@ -2566,3 +2566,27 @@ cd "$(git rev-parse --show-toplevel)" && make -C src
 cd "$REPO" && npm ci && npm test
 cd "$REPO" && cargo build
 cd "$REPO" && gcc -o x x.c
+docker run --rm -v "$PWD:/w" pandoc/core /w/a.md -o /w/a.pdf
+docker run --rm x tool --output /out/x
+docker exec x pg_dump -o /var/x
+docker compose exec db pg_dump -f /var/lib/x.sql
+docker compose run --rm web tool --out-dir /srv/x
+kubectl exec x -- tool --output /srv/x
+ssh h tool --output /srv/x
+ssh h 'cd /srv && make clean && npm ci'
+sshpass -p x ssh h ls --output /x
+adb shell screencap -p /sdcard/x.png
+adb pull /sdcard/x.png build/
+vagrant ssh -c 'tool --output /x'
+cd ../other && gpg -o - x.gpg | head
+cd ../other && npm test
+cd ../other && npm run lint
+cd ../other && yarn test
+cd ../other && pytest
+cd ../other && go test ./...
+npm --prefix ../other test
+gunicorn app:app --log-file - &
+T=$(mktemp -d "${TMPDIR:-/tmp}/x.XXXX"); rm -rf "$T"
+mktemp build/x.XXXX
+apptainer exec -B ../other:/x:ro img ls
+singularity exec img tool --output /x
