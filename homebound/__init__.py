@@ -1,3 +1,3 @@
-"""homebound keeps AI coding agents inside your project folder."""
+"""homebound undoes what AI coding agents do to your project, and keeps them out of the rest of your computer."""
 
-__version__ = "0.3.3"
+__version__ = "0.4.0"
