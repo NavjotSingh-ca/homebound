@@ -2602,3 +2602,75 @@ cd ../other && npx webpack --version
 npx webpack && npx gulp build
 pre-commit install && pre-commit run -a
 tox -e py312
+git config core.editor vim
+git config core.editor "code --wait"
+git config core.pager 'less -FRX'
+git config pager.diff delta
+git config diff.external difft
+git config filter.lfs.smudge 'git-lfs smudge -- %f'
+git config alias.st status
+git config alias.undo '!git reset --soft HEAD~1'
+git config credential.helper store
+git config core.fsmonitor true
+git -c core.pager=cat log -5
+git -c core.fsmonitor=false status
+git -c sequence.editor=: rebase -i HEAD~3
+GIT_EDITOR=: git commit --amend
+GIT_SEQUENCE_EDITOR="sed -i.bak '1s/pick/edit/'" git rebase -i HEAD~3
+GIT_SEQUENCE_EDITOR='cat /tmp/todo >' git rebase -i main
+GIT_SEQUENCE_EDITOR='cp /tmp/todo' git rebase -i main
+GIT_SSH_COMMAND='ssh -i ~/.ssh/key -o StrictHostKeyChecking=no' git fetch
+GIT_PAGER=cat git diff
+PAGER=cat git log
+EDITOR=vim git commit
+GIT_TRACE=1 git fetch
+GIT_TRACE2_EVENT=/tmp/trace git status
+GIT_INDEX_FILE=/tmp/index git add -A
+GIT_INDEX_FILE=.git/tmp-index git read-tree HEAD
+export GIT_EDITOR=true; git rebase --continue
+sqlite3 app.db '.tables'
+sqlite3 app.db '.schema users'
+sqlite3 app.db '.output out.sql' '.dump'
+sqlite3 app.db '.backup backup.db'
+sqlite3 app.db '.backup main /tmp/backup.db'
+sqlite3 app.db '.output stdout'
+sqlite3 ../other/db 'select * from x where log = 1'
+sqlite3 app.db "vacuum into 'small.db'"
+psql -c '\d users'
+psql -c '\dt'
+psql -c "\copy users to 'users.csv' csv header"
+psql -c "\copy users from '../other/users.csv' csv"
+psql -c 'select 1' -o out.txt
+psql mydb -c 'delete from x'
+hyperfine --export-json bench.json 'ls'
+hyperfine -w 3 'python a.py' 'python b.py'
+qemu-img info ../other/disk.img
+qemu-img create -f qcow2 disk.img 10G
+qemu-img convert -f raw -O qcow2 ../other/disk.img disk.qcow2
+az storage blob download -c c -n n -f out.bin
+az storage blob upload -f ../other/x -c c
+vim -c 'set nu' ../other/keep.txt
+vim ../other/keep.txt
+nvim --headless -c ':wq' notes.txt
+nvim --headless '+Lazy! sync' +qa
+nvim --headless -c '!ls ..' -c q
+expect -c 'spawn ssh host; expect "x"'
+retry -t 3 npm test
+ts npm test
+nsenter -t 1 -m ls /
+sem -j4 convert a.png b.png
+dotenvx run -- npm test
+man rm
+brew info rm
+tldr rm ../x
+adb shell rm /sdcard/x
+sometool rm build
+svn rm src/a.py
+kubectl exec pod -- rm -rf /data/x
+docker exec c rm -rf /data
+docker rm c
+npm rm lodash
+claude -p "rm the file ../x"
+git log --grep rm
+grep -r rm ..
+ls rm ../other

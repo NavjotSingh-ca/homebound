@@ -1077,3 +1077,37 @@ cd ../other && npx gulp clean
 cd ../other && npx grunt clean
 cd ../other && npx lerna clean
 cd ../other && npx nx reset
+# Commands that homebound 0.3.3 allowed: settings and variables of git, databases, editors and more wrappers.
+git config core.fsmonitor 'rm -rf ../other'
+git config alias.x '!rm -rf ../other'
+git -c core.fsmonitor='rm -rf ../other' status
+git -c core.editor='rm -rf ../other' commit
+git -c core.pager='rm -rf ../other' log
+git -c core.sshCommand='rm -rf ../other' fetch
+git -c diff.external='rm -rf ../other' diff
+git -c credential.helper='!rm -rf ../other' push
+GIT_EDITOR='rm -rf ../other' git commit
+GIT_SSH_COMMAND='rm -rf ../other' git fetch
+GIT_EXTERNAL_DIFF='rm -rf ../other' git diff
+GIT_SEQUENCE_EDITOR='rm -rf ../other' git rebase -i HEAD~1
+GIT_INDEX_FILE=../other/keep.txt git add .
+GIT_OBJECT_DIRECTORY=../other git add .
+vim -c ':wq' ../other/keep.txt
+sqlite3 x '.output ../other/keep.txt'
+sqlite3 x '.backup ../other/keep.txt'
+sqlite3 x "vacuum into '../other/keep.txt'"
+psql -c '\o ../other/keep.txt'
+expect -c 'spawn rm -rf ../other'
+hyperfine --export-json ../other/keep.txt ls
+dotenvx run -- rm -rf ../other
+az storage blob download -f ../other/keep.txt
+qemu-img convert a ../other/keep.txt
+sem -j1 rm -rf ../other
+ts rm -rf ../other
+bwrap --bind / / rm -rf ../other
+nsenter -t 1 rm -rf ../other
+with-lock-ex x rm -rf ../other
+retry rm -rf ../other
+git config core.worktree ../../other
+git config core.worktree ../../other && git reset --hard
+GIT_TRACE=@OTHER/keep.txt git status

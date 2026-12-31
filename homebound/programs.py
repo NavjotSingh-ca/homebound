@@ -28,6 +28,13 @@ READS_WITHOUT = {
 }
 FILTERS = ("--tree-filter", "--index-filter", "--msg-filter", "--env-filter", "--parent-filter", "--commit-filter",
            "--tag-name-filter")
+# Settings and variables of git that hold a command. It adds a file name to those of an editor.
+GIT_RUNS = re.compile(r"core\.(?:fsmonitor|pager|sshcommand|askpass|gitproxy)|pager\..+|diff\.external|diff\..+\.(?:command|textconv)"
+                      r"|filter\..+\.(?:clean|smudge|process)|merge\..+\.driver|(?:diff|merge)tool\..+\.cmd|gpg\.program"
+                      r"|(?P<edits>core\.editor|sequence\.editor)|(?P<maybe>alias\..+|credential\.(?:.+\.)?helper)")
+GIT_EDITORS = ("GIT_EDITOR", "GIT_SEQUENCE_EDITOR", "VISUAL", "EDITOR")
+GIT_COMMANDS = ("GIT_PAGER", "PAGER", "GIT_SSH_COMMAND", "GIT_EXTERNAL_DIFF", "GIT_ASKPASS", "GIT_PROXY_COMMAND")
+GIT_WRITES = ("GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY")
 QUIET = {"tar": ("-O", "--to-stdout", "-t", "--list"), "unzip": ("-l", "-t", "-p", "-c", "-v", "-z", "-Z"),
          "zip": ("-c", "--test"), "gzip": ("-c", "-l", "-t", "--stdout", "--to-stdout", "--list", "--test")}
 
@@ -118,6 +125,7 @@ class Programs:
                 places.append((option, value))
             if option == "-c" and isinstance(value, Field):
                 places += self.git_setting(*value.text.partition("=")[::2])
+                self.git_command(*value.text.partition("=")[::2], state)
         for name, option in (("GIT_DIR", "--git-dir"), ("GIT_WORK_TREE", "--work-tree")):
             if name in state.values:
                 places += [(option, value) for value in state.values[name] or [Mystery("$" + name)]]
@@ -151,6 +159,7 @@ class Programs:
         others = [git_at(value.part(0, len(re.sub(r"(?<=.)/?\.git/?$", "", value.text)) or None), here)
                   if isinstance(value, Field) and value.text.strip("/") != ".git" else value if isinstance(value, Mystery)
                   else git_at(Field("."), here) for option, value in places if option != "-C" and value]
+        self.git_variables(state, here)
         for body in values(found, "-x", "--exec") if what == "rebase" else ():
             self.command_text(body, state)
         if what == "submodule" and first == "foreach":
@@ -198,6 +207,25 @@ class Programs:
         if name.startswith("alias."):
             self.git_aliases[name[6:]] = value
         return [("--work-tree", Field(value))] if name == "core.worktree" else []
+
+    def git_command(self, name, value, state):
+        """A setting may hold a command that git runs, now or later: `git config core.fsmonitor 'rm -rf ../x'`."""
+        known = GIT_RUNS.fullmatch(name.lower())
+        if not known or known["maybe"] and not value.startswith("!"):
+            return
+        self.command_text(Field(value.lstrip("!") + (" .git/COMMIT_EDITMSG" if known["edits"] else "")), state)
+
+    def git_variables(self, state, here):
+        """The same for variables that this command sets, and those that name a file for git to write."""
+        for name in GIT_EDITORS + GIT_COMMANDS:
+            for value in state.values.get(name) or ():
+                self.command_text(value + (" .git/COMMIT_EDITMSG" if name in GIT_EDITORS else ""), state)
+        for name in [name for name in state.values if name in GIT_WRITES or name.startswith("GIT_TRACE")]:
+            for value in state.values[name] or ():
+                # A trace goes to a file only if this is a full path.
+                if value.text.startswith("/") or name in GIT_WRITES and value.text and state.folders is not None:
+                    for place in self.spots(git_at(value, here), state):
+                        self.policy.ask_within(place, "write to")
 
     def git_in(self, here, state, what):
         """git may work in the project and below it, but not on another one."""
@@ -285,6 +313,10 @@ class Programs:
         pair = [plain(arg) or "" for arg in (rest[1:] if plain(rest[0] if rest else None) == "set" else rest)[:2]]
         if len(pair) == 2:
             self.git_setting(*pair)
+            self.git_command(*pair, state)
+            if pair[0].lower() == "core.worktree" and pair[1] and not has(found, "-f", "--file"):
+                # From now on every `git reset --hard` works there. git reads this path from the .git folder.
+                self.git_in(git_at(git_at(Field(pair[1]), Field(".git")), here), state, "reset")
         for file in values(found, "-f", "--file") if writes else ():
             self.change(git_at(file, here), state, core.FOLLOW, "write to")
         if writes and not has(found, "-f", "--file"):
@@ -594,7 +626,14 @@ class Programs:
 
     # ── Programs that run another command ──
 
-    run_tmux = run_hyperfine = run_concurrently = run_nodemon = quoted_commands
+    run_tmux = run_concurrently = run_nodemon = quoted_commands
+
+    def run_hyperfine(self, args, state):
+        self.quoted_commands(args, state)
+        for name, target in options(args, "--export-json", "--export-csv", "--export-markdown", "--export-asciidoc",
+                                    "--export-orgmode", "--output")[0]:
+            if name.startswith("--export") and target:
+                self.saves(target, state)
 
     def run_su(self, args, state):
         found, rest = options(args, "-c", "-s", "-g", "-G", "-w", "--command", "--shell")

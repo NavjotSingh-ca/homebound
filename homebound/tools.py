@@ -97,6 +97,12 @@ OTHER_O = {"grep", "egrep", "fgrep", "zgrep", "rg", "ag", "ack", "ssh", "sshfs",
 
 # What these are told is for another computer or a container, so an `--output /x` in there means nothing here.
 ELSEWHERE = {"ssh", "mosh", "heroku", "fly", "flyctl", "vagrant", "multipass", "lxc", "incus", "minikube", "limactl", "ansible"}
+AWAY = {"exec", "shell", "ssh", "-H", "--host"}  # the same for a program that homebound does not know, as in `adb shell rm x`
+DELETERS = {"rm", "rmdir", "unlink", "shred", "rimraf"}
+TALKS = {"echo", "printf", "print", "man", "tldr", "info", "cheat", "which", "type", "whereis", "whence", "where", "hash", "apropos",
+         "whatis", "say", "figlet", "cowsay", "logger", "notify-send", "test", "[", "expr", "basename", "dirname", "seq", "jq", "ls",
+         "cat", "head", "tail", "wc", "diff", "stat", "file", "brew", "apt", "apt-get", "dnf", "pacman", "apk", "grep", "egrep", "fgrep",
+         "zgrep", "rg", "ag", "ack", "pgrep", "pkill", "killall", "complete", "compgen", "claude", "codex", "gemini", "llm"}
 
 # Programs that change the files or folders they are given, with the options that make them do so, if they need one, and
 # after a "/" the ones that stop them.
@@ -159,6 +165,12 @@ ONE = code("@")
 SQL_WRITES = re.compile(r"\b(insert\s+(or|into)|update\s+\w|delete\s+from|drop\s|create\s|alter\s|replace\s+into|vacuum"
                         r"|reindex)|\.(import|restore|read)\b", re.I)
 
+# The commands of sqlite3 and psql, inside their own text, that write a file or run a shell command.
+SQL_FILES = re.compile(r"""(?:^|[\n;]|\\\\)\s*(?:\.(?:output|once|backup|save|log|clone|trace)(?:\s+(?:main|--?\w+))*|\\(?:o|out|g|w|write|log))
+                       \s+(['"]?)([^'"\s|;][^'"\n;]*)\1|\bvacuum\s+(?:\w+\s+)?into\s+(['"])([^'"]+)\3
+                       |\\copy\b[^\n]*?\bto\s+(['"])([^'"]+)\5""", re.I | re.X)
+SQL_RUNS = re.compile(r"(?:^|[\n;])\s*(?:\.(?:shell|system)\s+|\\!\s*|(?:\.(?:output|once)|\\(?:o|g))\s+\|)([^\n]+)", re.I)
+
 ADDRESS = r"(?:.*[;{}])?\s*(?:(?:\d+|\$|/(?:\\.|[^/\\])*/I?)(?:,(?:\d+|\$|/(?:\\.|[^/\\])*/I?))?)?\s*!?\s*"
 SED_WRITES = re.compile(ADDRESS + r"(?:[wW]\s+|s([^\w\s\\])(?:\\.|(?!\1)[^\\])*\1(?:\\.|(?!\1)[^\\])*\1[gpiIeEmM0-9]*w\s+)(\S.*)")
 SED_RUNS = re.compile(ADDRESS + r"e\s+(\S.*)")
@@ -218,6 +230,8 @@ class Tools:
         method = getattr(self, "tool_" + name.replace("-", "_"), None)
         if name in ELSEWHERE or method and method(args, state):
             return
+        if name not in WORKERS and name not in OUTPUTS and name not in TALKS:
+            self.runs_deleter(args, state)
         first = words_in(args, OUTPUTS.get(name, "").split() + WORKERS.get(name, ("",))[0].split())
         if name in WORKERS:
             self.works(name, args, first, state)
@@ -241,6 +255,15 @@ class Tools:
             place = 0
         if place is not None and len(first) > place:
             self.writes(first[place], state)
+
+    def runs_deleter(self, args, state):
+        """An unknown program may run what it is given: `somewrapper --fast rm -rf ../x`."""
+        for place, arg in enumerate(args):
+            if isinstance(arg, Field) and arg.text in AWAY:
+                return
+            if isinstance(arg, Field) and arg.text.rsplit("/", 1)[-1] in DELETERS:
+                self.launch(args[place:], state)
+                return
 
     # ── Helpers ──
 
@@ -366,8 +389,10 @@ class Tools:
 
     def tool_vim(self, args, state):
         """`vim -c wq FILE` and `vim -es FILE`."""
-        texts = [arg.text for arg in args if isinstance(arg, Field)]
+        texts = [re.sub(r"((?:^|\|)\+?)\s*:+", r"\1", arg.text) for arg in args if isinstance(arg, Field)]
         for text in texts:
+            for found in re.finditer(r"(?:^|\|)\+?\s*!(.+)", text):
+                self.command_text(Field(found[1]), state)
             for found in re.finditer(r"(?:^|\|)\+?\s*w(?:rite)?!?\s+(\S+)", text):
                 self.writes(Field(found[1]), state)
         if any(re.match(r"-\w*[eE]s", text) or re.search(r"(^|\|)\s*(\+|%?)(w|wq|x|wa|wqa|up|update|argdo|bufdo)!?(\s|$|\|)", text)
@@ -388,8 +413,43 @@ class Tools:
         told = [arg.source if isinstance(arg, Mystery) else arg.text for arg in rest[1:]]
         text = self.input(self.source, state) if not told else None
         told += [text.text if isinstance(text, Field) else text.source] if text else [".read"] if self.source and not told else []
+        for one in told:
+            self.sql_leaves(one, state)
         if rest and SQL_WRITES.search(" ".join(told)):
             self.writes(rest[0], state)
+
+    def sql_leaves(self, text, state):
+        for found in SQL_FILES.finditer(text):
+            target = (found[2] or found[4] or found[6]).strip()
+            if target.lower() not in ("stdout", "stderr", "off", "on"):
+                self.writes(Field(target), state)
+        for found in SQL_RUNS.finditer(text):
+            self.command_text(Field(found[1]), state)
+
+    def tool_psql(self, args, state):
+        text = self.input(self.source, state) if self.source else None
+        told = [value for value in named(args, {"-c", "--command"})] + ([text] if text else [])
+        for one in told:
+            self.sql_leaves(one.source if isinstance(one, Mystery) else one.text, state)
+
+    def tool_expect(self, args, state):
+        for body in named(args, {"-c"}):
+            for spawned in re.findall(r"\bspawn\s+([^\n;]+)", plain(body) or ""):
+                self.command_text(Field(spawned), state)
+
+    def tool_qemu_img(self, args, state):
+        rest = words_in(args, ("-f", "-O", "-o", "-b", "-F", "-m", "-l", "-S", "-t", "-T"))
+        what = plain(rest[0]) if rest else None
+        if what in ("convert", "dd") and len(rest) > 1:
+            self.writes(rest[-1], state)
+        elif what in ("create", "resize", "commit", "rebase", "amend") and len(rest) > 1:
+            self.writes(rest[1], state)
+
+    def tool_az(self, args, state):
+        words = [plain(arg) for arg in args]
+        if "download" in words or "download-batch" in words:
+            for target in named(args, {"-f", "--file", "-d", "--destination"}):
+                self.writes(target, state)
 
     def tool_svn(self, args, state):
         rest = words_in(args, ("-m", "-r", "-F", "--depth", "--username", "--password", "--message", "--revision"))
