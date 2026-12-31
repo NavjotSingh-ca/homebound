@@ -92,11 +92,16 @@ def entries(agent, program):
     command = "python3 %s hook --agent %s" % (shlex.quote(program), agent)
     if agent == "cursor":
         one = {"command": command, "timeout": 20, "failClosed": True}
-        return {"beforeShellExecution": one, "preToolUse": dict(one, matcher="Write|Delete")}
+        return {"beforeShellExecution": one, "preToolUse": dict(one, matcher="Write|Delete"),
+                **{name: {"command": command + " --after", "timeout": 20, "matcher": "Shell|Write|Delete"}
+                   for name in ("postToolUse", "postToolUseFailure")}}
     if agent == "gemini":  # it counts in milliseconds
-        return {"BeforeTool": {"matcher": "run_shell_command|write_file|replace",
-                               "hooks": [{"name": "homebound", "type": "command", "command": command, "timeout": 20000}]}}
-    return {"PreToolUse": {"matcher": "Bash|apply_patch", "hooks": [{"type": "command", "command": command, "timeout": 20}]}}
+        return {name: {"matcher": "run_shell_command|write_file|replace", "hooks": [
+            {"name": "homebound", "type": "command", "command": command + more, "timeout": 20000}]}
+            for name, more in (("BeforeTool", ""), ("AfterTool", " --after"))}
+    return {"PreToolUse": {"matcher": "Bash|apply_patch", "hooks": [{"type": "command", "command": command, "timeout": 20}]},
+            "PostToolUse": {"matcher": "Bash|apply_patch", "hooks": [
+                {"type": "command", "command": command + " --after", "timeout": 20, "async": True}]}}
 
 
 def is_ours(entry):

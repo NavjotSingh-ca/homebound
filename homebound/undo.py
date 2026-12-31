@@ -485,8 +485,33 @@ class Undo:
         found = []
         for line in lines:
             with contextlib.suppress(ValueError):  # a line that was cut off
-                found.append(json.loads(line))
+                one = json.loads(line)
+                if one["kind"] != "after":
+                    found.append(one)
+                    continue
+                for step in reversed(found):
+                    if step["id"] == one["of"]:
+                        step["after"] = [one["tree"], one["state"]]
+                        break
         return found
+
+    def save_after(self, call, what):
+        """Notes the state after an action, so that an undo can tell the agent's changes from the user's.
+
+        Returns False if that is too late, or if no copy was made before the action.
+        """
+        steps = self.log()
+        step = steps[-1] if steps else None
+        if step is None or step["kind"] != "action" or "after" in step or (
+                step["call"] != call if step.get("call") and call else step["what"] != what[:2000]):
+            return False
+        self.note_after(step["id"], self.files(), self.state())
+        return True
+
+    def note_after(self, number, tree, state):
+        write_file(self.at + "/git/refs/steps/after-%d" % number, tree.encode() + b"\n")
+        with open(self.log_file, "a", encoding="utf-8", errors="surrogateescape") as file:
+            file.write(json.dumps({"kind": "after", "of": number, "tree": tree, "state": state}) + "\n")
 
     def save(self, what, tool="Bash", agent="claude", gone=(), kind="action", **more):
         """Makes a copy and writes it down as the state before `what`. `gone` holds pairs of a place that the command names
@@ -588,35 +613,59 @@ class Undo:
         return found
 
     def last_change(self, actions, tree, state, wanted=None):
-        """The newest action after which something is different, or after which one of the wanted files is."""
+        """The newest action that changed something, or one of the wanted files. If nothing is known about the moment after an
+        action, all that changed until the next one counts."""
         for step in reversed(actions):
+            next_tree, next_state = step["tree"], step["state"]
+            tree, state = step.get("after", [tree, state])
             if wanted:
                 if any(wanted(path) for _, path, _, _ in self.changes(step["tree"], tree)) or any(
                         wanted(path) for path, _ in step.get("aside", [])):
                     return step
-                tree = step["tree"]
+                tree = next_tree
                 continue
             if step["tree"] != tree or self.git_changes(step["state"], state) or any(
                     not os.path.lexists(os.path.join(self.project, path)) for path, _ in step.get("aside", [])):
                 return step
-            tree, state = step["tree"], step["state"]
+            tree, state = next_tree, next_state
         return None
 
     def git_changes(self, before, after):
         """Do two states of the repositories differ in something that an undo puts back?"""
-        if before == after:
-            return False
-        one, two = self.read_state(before), self.read_state(after)
-        for name, old in one.items():
-            new = two.get(name)
-            if new is None or old["at"] != new["at"] or old["staged"] != new["staged"] or old["files"].get("HEAD") != new["files"].get("HEAD"):
-                return True
-            if any(ref not in new["refs"] for ref in old["refs"]) or lost_stashes(old, new):
-                return True
-        return False
+        return bool(self.repositories_changed(before, after))
 
-    def undo(self, number=None, only=(), just=False):
-        """Puts back the state before an action. Returns (step, report)."""
+    def repositories_changed(self, before, after):
+        if before == after:
+            return set()
+        one, two = self.read_state(before), self.read_state(after)
+        return {name for name, old in one.items() if name not in two or old["staged"] != two[name]["staged"] or moved(old, two[name])
+                or any(ref not in two[name]["refs"] for ref in old["refs"]) or lost_stashes(old, two[name])}
+
+    def who(self, steps, now):
+        """Who changed what since the first of these steps, as far as the moments after them are known.
+
+        Returns two pairs of sets, for paths and for repositories: what the agent changed, and what the user changed last.
+        """
+        agent, user, git, user_git = set(), set(), set(), set()
+        if len(steps) > 300:
+            return None
+        for step, after in zip(steps, steps[1:] + [now]):
+            tree, state = step.get("after", [after["tree"], after["state"]])
+            paths = {path for _, path, _, _ in self.changes(step["tree"], tree)}
+            agent, user = agent | paths, user - paths
+            user |= {path for _, path, _, _ in self.changes(tree, after["tree"])}
+            repositories = self.repositories_changed(step["state"], state)
+            git, user_git = git | repositories, user_git - repositories
+            if state != after["state"]:
+                one, two = self.read_state(state), self.read_state(after["state"])
+                user_git |= {name for name in one if name in two and moved(one[name], two[name])}
+        return agent, user, git, user_git
+
+    def undo(self, number=None, only=(), just=False, everything=False):
+        """Takes back an action and all after it. Returns (step, report).
+
+        What the user changed last stays as it is, unless `everything` or `only` asks for it.
+        """
         with self.locked(30):
             steps = self.log()
             actions, _ = self.history_of_steps(steps)
@@ -633,11 +682,12 @@ class Undo:
                 step = self.last_change(actions, now["tree"], now["state"], self.chooser(only) if only else None)
                 if step is None:
                     self.forget_last(now)
-                    raise Failed("nothing has changed since the first action that was saved")
+                    raise Failed("no action that was saved changed anything that is still to be taken back")
             whole = not only and not just
             self.rewrite_last(now, kind="undo" if whole else "part", to=step["id"], what="undo %d" % step["id"])
             later = next((one for one in steps if one["id"] > step["id"]), now)
-            return step, self.put_back(step, now, later, steps, only, just)
+            later = step["after"][0] if "after" in step else later["tree"]
+            return step, self.put_back(step, now, later, steps, only, just, everything)
 
     def redo(self):
         with self.locked(30):
@@ -647,8 +697,8 @@ class Undo:
                 raise Failed("there is no undo to take back")
             os.makedirs(self.project, exist_ok=True)
             now = self.save("redo", tool="", agent="you", kind="look")
-            self.rewrite_last(now, kind="redo", of=last["id"], what="redo %d" % last["to"])
-            return last, self.put_back(last, now, now, steps + [now], (), False)
+            self.rewrite_last(now, kind="redo", of=last["id"], what="redo")
+            return last, self.put_back(last, now, now["tree"], steps, (), False, False)
 
     def rewrite_last(self, step, **changes):
         step.update(changes)
@@ -656,36 +706,52 @@ class Undo:
 
     def forget_last(self, step):
         self.write_log([one for one in self.log() if one["id"] != step["id"]])
-        with contextlib.suppress(OSError):
-            os.unlink(self.at + "/git/refs/steps/%d" % step["id"])
+        self.forget_refs(step["id"])
+
+    def forget_refs(self, number):
+        for name in ("%d", "after-%d"):
+            with contextlib.suppress(OSError):
+                os.unlink(self.at + "/git/refs/steps/" + name % number)
 
     def write_log(self, steps):
-        write_file(self.log_file, "".join(json.dumps(one) + "\n" for one in steps).encode("utf-8", "surrogateescape"))
+        lines = []
+        for step in steps:
+            lines.append({key: value for key, value in step.items() if key != "after"})
+            if "after" in step:
+                lines.append({"kind": "after", "of": step["id"], "tree": step["after"][0], "state": step["after"][1]})
+        write_file(self.log_file, "".join(json.dumps(one) + "\n" for one in lines).encode("utf-8", "surrogateescape"))
 
-    def put_back(self, step, now, later, steps, only, just):
-        report = {"files": [], "removed": [], "kept": [], "git": [], "exact": True}
+    def put_back(self, step, now, later, steps, only, just, everything):
+        report = {"files": [], "removed": [], "kept": [], "yours": [], "git": []}
+        since = [one for one in steps if one["id"] >= step["id"]]
+        known = None if only or just or everything else self.who(since, now)
+        agent, user, git, user_git = known or (set(), set(), None, set())
         wanted = self.chooser(only)
         if just:  # only what this one action changed, and only where nobody changed it again since
-            mine = {path: code for _, path, _, code in self.changes(step["tree"], later["tree"])}
-            again = {path for _, path, _, _ in self.changes(later["tree"], now["tree"])}
+            mine = {path: code for _, path, _, code in self.changes(step["tree"], later)}
+            again = {path for _, path, _, _ in self.changes(later, now["tree"])}
             changes = [one for one in self.changes(now["tree"], step["tree"]) if one[1] in mine]
             report["kept"] = [(path, "it was changed again later") for _, path, _, _ in changes if path in again and wanted(path)]
             changes = [one for one in changes if one[1] not in again]
         else:
             changes = self.changes(now["tree"], step["tree"])
         changes = [one for one in changes if wanted(one[1])]
+        report["yours"] = [(path, path in agent) for _, path, _, _ in changes if path in user]
+        changes = [one for one in changes if one[1] not in user]
         if not only and not just:
-            self.put_back_git(step, now, report, before_files=True)
+            self.put_back_git(step, now, report, True, git, user_git)
         self.write_files(changes, self.read_state(step["modes"]), report)
         now_modes = self.read_state(now["modes"])
-        self.put_back_modes(self.read_state(step["modes"]), now_modes, {one[1] for one in changes}, wanted if not just else mine.get)
-        self.put_back_aside([one for one in steps if one["id"] >= step["id"] and (not just or one is step)], now, wanted, report)
+        self.put_back_modes(self.read_state(step["modes"]), now_modes, {one[1] for one in changes} | user,
+                            wanted if not just else mine.get)
+        self.put_back_aside(since[:1] if just else since, now, wanted, report)
         if not only and not just:
-            self.put_back_git(step, now, report, before_files=False)
+            self.put_back_git(step, now, report, False, git, user_git)
             with contextlib.suppress(Failed):
-                left = self.changes(self.files(), step["tree"])
-                named = {path for path, _ in report["kept"]}
-                report["exact"] = not left
+                tree = self.files()
+                self.note_after(now["id"], tree, self.state())
+                left = self.changes(tree, step["tree"])
+                named = {path for path, _ in report["kept"] + report["yours"]}
                 report["kept"] += [(path, "it changed at the same moment") for _, path, _, _ in left if path not in named]
         return report
 
@@ -804,10 +870,11 @@ class Undo:
                 except OSError as error:
                     report["kept"].append((path, error.strerror))
 
-    def put_back_git(self, step, now, report, before_files):
+    def put_back_git(self, step, now, report, before_files, changed, user):
         """HEAD, its branch and the staged changes go back. Lost branches, tags and stashes come back.
 
-        Other branches stay as they are, since another agent may be at work on them. Nothing new is deleted.
+        Other branches stay as they are, since another agent may be at work on them. Nothing new is deleted. Only the
+        repositories in `changed` are looked at, or all if it is None, and those in `user` keep their HEAD and their branch.
         """
         old, new = self.read_state(step["state"]), self.read_state(now["state"])
         for name, was in old.items():
@@ -825,8 +892,9 @@ class Undo:
                     if self.git_folder(name) is None:
                         report["kept"].append((os.path.join(name, ".git"), "the repository that it belongs to is gone"))
                 continue
-            if self.git_folder(name) is None:
+            if self.git_folder(name) is None or changed is not None and name not in changed and name in new:
                 continue
+            stays = name in user and name in new
             where = "" if not name else " in " + name
             entry = new.get(name) or {"refs": self.refs(name), "files": {}, "at": None, "staged": None, "rebase": []}
             rebuilt = name not in new
@@ -841,14 +909,16 @@ class Undo:
             text = base64.b64decode(head[0]).decode("utf-8", "surrogateescape").strip() if head else ""
             branch = text[5:].strip() if text.startswith("ref: ") else None
             for ref, code in was["refs"].items():
-                if ref == "refs/stash" or entry["refs"].get(ref) == code or ref in entry["refs"] and ref != branch:
+                if ref == "refs/stash" or entry["refs"].get(ref) == code or ref in entry["refs"] and (stays or ref != branch):
                     continue
                 if self.theirs(name, "update-ref", "-m", "homebound undo", ref, code, check=False) is None:
                     report["kept"].append((ref + where, "its commits are lost"))
                 else:
                     moved = moved or ref == branch
                     report["git"].append("%s%s is back at %s" % (ref.split("/", 2)[-1], where, code[:8]))
-            if head and (rebuilt or entry["files"].get("HEAD") != head):
+            if stays:
+                report["yours"].append(("the branch%s, on which you made a commit" % where, True))
+            if not stays and head and (rebuilt or entry["files"].get("HEAD") != head):
                 if branch:
                     self.theirs(name, "symbolic-ref", "HEAD", branch, check=False)
                     report["git"].append("on branch %s%s again" % (branch.split("/", 2)[-1], where))
@@ -868,7 +938,7 @@ class Undo:
                 elif one in entry["files"]:
                     with contextlib.suppress(OSError):
                         os.unlink(path)
-            if rebuilt or moved or entry["staged"] != was["staged"] or entry["at"] != was["at"]:
+            if not stays and (rebuilt or moved or entry["staged"] != was["staged"] or entry["at"] != was["at"]):
                 self.put_back_index(name, was)
 
     def put_back_index(self, name, was):
@@ -929,8 +999,7 @@ class Undo:
             keep = [one for one in steps[-KEEP[1] :] if one["time"] > time.time() - KEEP[0]]
             for step in steps:
                 if step not in keep:
-                    with contextlib.suppress(OSError):
-                        os.unlink(self.at + "/git/refs/steps/%d" % step["id"])
+                    self.forget_refs(step["id"])
                     shutil.rmtree(os.path.join(self.at, "aside", str(step["id"])), ignore_errors=True)
             if len(keep) != len(steps):
                 self.write_log(keep)
@@ -940,7 +1009,7 @@ class Undo:
                 room -= sum(os.lstat(one).st_size for one, _ in pairs(folder, "")) if os.path.isdir(folder) else 0
                 if room < 0:
                     shutil.rmtree(folder, ignore_errors=True)
-            used = {one[key] for one in keep for key in ("state", "modes")}
+            used = {one[key] for one in keep for key in ("state", "modes")} | {one["after"][1] for one in keep if "after" in one}
             for name in listed(self.at + "/states"):
                 if name not in used:
                     os.unlink(self.at + "/states/" + name)
@@ -1022,6 +1091,11 @@ def link_or_copy(source, to, link=True):
         except OSError:
             pass  # another disk
     shutil.copy2(source, to)
+
+
+def moved(old, new):
+    """Is another commit or branch checked out in this repository?"""
+    return old["at"] != new["at"] or old["files"].get("HEAD") != new["files"].get("HEAD")
 
 
 def lost_stashes(old, new):

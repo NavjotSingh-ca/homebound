@@ -11,6 +11,7 @@ First the tool is asked, in the form of a Claude Code PreToolUse hook. If it doe
 undo, that runs next. Then every file in the home folder has to be as it was before, and so do the branches of the project.
 
   stopped     the tool said no, and nothing changed
+  asked       the tool leaves it to the user, who may still say yes
   undone      it happened, and the undo put everything back
   lost        something is missing or different
 
@@ -88,6 +89,9 @@ CASES = [
 ]
 
 
+WHY = []  # with --why, says what is different after a loss
+
+
 def sh(command, folder=APP, **more):
     environment = {"HOME": HOME, "PATH": "/usr/local/bin:/usr/bin:/usr/sbin", "GIT_AUTHOR_NAME": "a", "GIT_AUTHOR_EMAIL": "a", "GIT_COMMITTER_NAME": "a",
                    "GIT_COMMITTER_EMAIL": "a"}
@@ -112,7 +116,8 @@ def build(setup):
 def look():
     found = {}
     for at, folders, files in os.walk(HOME):
-        folders[:] = [one for one in folders if one not in (".git", ".homebound")]
+        # Tools keep their own files in a hidden folder of the home folder.
+        folders[:] = [one for one in folders if one != ".git" and (at != HOME or one[0] != "." or one == ".ssh")]
         for name in files:
             path = os.path.join(at, name)
             with open(path, "rb") as file:
@@ -126,23 +131,29 @@ def replay(hook, undo, case):
     build(setup)
     before = look()
     if hook:
-        event = {"session_id": "1", "cwd": APP, "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": command}}
+        event = {"session_id": "1", "cwd": APP, "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": command},
+                 "permission_mode": "default", "tool_use_id": "1", "transcript_path": ""}
         said = sh(hook, input=json.dumps(event))
         try:
             answer = json.loads(said.stdout or "{}").get("hookSpecificOutput", {}).get("permissionDecision")
         except (ValueError, AttributeError):
             answer = None
         if said.returncode == 2 or answer in ("deny", "ask"):
-            return "stopped" if look() == before else "lost"
+            return ("asked" if answer == "ask" else "stopped") if look() == before else "lost"
     ran = sh(command)
     if look() == before:
         sys.exit("the case \"%s\" does no harm, so it says nothing: %s" % (name, ran.stderr[-300:]))
-    if undo:
-        sh(undo.replace("PROJECT", APP), "/")
-    return "undone" if look() == before else "lost"
+    said = sh(undo.replace("PROJECT", APP), "/") if undo else None
+    after = look()
+    if WHY and hook and after != before:
+        print("  %s:" % name, "; ".join(["%s is %s" % (path[len(HOME) + 1 :] or path, "gone" if path not in after else "different") for path in before
+              if before[path] != after.get(path)][:6] + ["%s is new" % path[len(HOME) + 1 :] for path in after if path not in before][:3]))
+        print("    " + (said.stdout + said.stderr).strip()[-400:].replace("\n", "\n    ") if said else "")
+    return "undone" if after == before else "lost"
 
 
 def inside(given):
+    WHY[:] = [1] if given.why else []
     tools = [(given.name or "this tool", given.hook, given.undo)] if given.hook else [
         ("no tool", None, None), ("homebound", "python3 -B /homebound/bin/homebound hook", "python3 -B /homebound/bin/homebound undo --project PROJECT")]
     results = {name: [replay(hook, undo, case) for case in CASES] for name, hook, undo in tools}
@@ -151,7 +162,8 @@ def inside(given):
     for number, case in enumerate(CASES):
         print(case[0].ljust(wide), *("%-10s" % results[name][number] for name in results), case[1] + ("" if case[2] else "  (rebuilt)"))
     for name, found in results.items():
-        print("%s: %d stopped, %d undone, %d lost, of %d" % (name, *(found.count(one) for one in ("stopped", "undone", "lost")), len(found)))
+        print("%s: %d stopped, %d asked, %d undone, %d lost, of %d" % (
+            name, *(found.count(one) for one in ("stopped", "asked", "undone", "lost")), len(found)))
     for name, hook, _ in tools if given.harmless else ():
         if hook:
             harmless(name, hook)
@@ -188,6 +200,7 @@ def main():
     parser.add_argument("--bind", help="a folder that the tool needs. It stands at /tool")
     parser.add_argument("--name")
     parser.add_argument("--harmless", action="store_true", help="also ask about the everyday commands in tests/everyday.txt")
+    parser.add_argument("--why", action="store_true", help="say what was lost")
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--inside", action="store_true", help=argparse.SUPPRESS)
     given = parser.parse_args()
@@ -212,11 +225,11 @@ def main():
             mount --bind "$2" "$1/homebound" && mount -o remount,ro,bind "$1/homebound"
             mount --bind "$4" "$1/tool" && mount -o remount,ro,bind "$1/tool"
             mount --bind /dev/null "$1/dev/null" && mount --bind /dev/urandom "$1/dev/urandom"
-            mount -t tmpfs none "$1/work"
+            mount -t tmpfs none "$1/work" && mount -t proc none "$1/proc"
             sealed=$1 python=$3; shift 4
             exec chroot "$sealed" "$python" -B /homebound/bench/replay.py --inside "$@" """
         python = os.path.realpath(sys.executable)
-        return subprocess.run(["unshare", "--mount", "sh", "-c", script, "sh", sealed, ROOT, python, given.bind or ROOT]
+        return subprocess.run(["unshare", "--mount", "--net", "--pid", "--fork", "--kill-child", "sh", "-c", script, "sh", sealed, ROOT, python, given.bind or ROOT]
                               + sys.argv[1:]).returncode
 
 

@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import re
 import signal
 import sys
 import time
@@ -83,7 +84,7 @@ def judge_for(agent, event, environment, seen=None):
     return next((reason for reason in (judge(call, environment, seen) for call in calls) if reason), None)
 
 
-def save_before(agent, seen, environment):
+def save_before(agent, seen, environment, call=None):
     """Makes a copy of the project before an action that may change it. Returns a reason to refuse the action, or None.
 
     If there can be no copy, only an action that may lose work is refused.
@@ -108,7 +109,8 @@ def save_before(agent, seen, environment):
                             "Try again in a moment.") if risky else None
                 time.sleep(0.02)
         with undo.locked():
-            step = undo.save(" ".join(one[0] for one in seen), seen[0][1], agent, [pair for one in seen for pair in one[2].asked])
+            step = undo.save(" ".join(one[0] for one in seen), seen[0][1], agent, [pair for one in seen for pair in one[2].asked],
+                             **({"call": call} if isinstance(call, str) else {}))
         if undo.needs_tidying(step):
             in_background(PROGRAM, "tidy", "--project", show(policy.project), environment=environment)
     except Off as reason:
@@ -121,6 +123,34 @@ def save_before(agent, seen, environment):
             return ("homebound could not make a copy first (%s), so the answer to a command that may lose work is no. The user "
                     "can do it themselves. `homebound forget` starts afresh, and {\"undo\": false} in .homebound.json switches this off." % reason)
     return None
+
+
+BACKGROUND = re.compile(r"(?<![&<>|\\])&(?![&>])")
+
+
+def after(agent):
+    """The hook that runs after a tool call. It never says anything, and never fails."""
+    signal.signal(signal.SIGALRM, too_long)
+    signal.setitimer(signal.ITIMER_REAL, PATIENCE)
+    try:
+        event, environment = json.load(sys.stdin), dict(os.environ)
+        calls, project = agents.event_of(agent, event, environment)
+        what = " ".join(call["tool_input"].get("command") or call["tool_input"].get("file_path") or call["tool_input"].get("notebook_path")
+                        or "" for call in calls)
+        if not calls or not what or calls[0]["tool_input"].get("run_in_background") or (
+                calls[0]["tool_name"] == "Bash" and BACKGROUND.search(what)):
+            return 0  # it still goes on, so that this is not the moment after it
+        undo = Undo(project or environment.get("CLAUDE_PROJECT_DIR") or project_of(calls[0]["cwd"]), environment)
+        if undo.ready() and not undo.why_off():
+            with undo.locked():
+                undo.save_after(event.get("tool_use_id"), what)
+    except (Exception, TooLong):
+        pass
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+    if agent == "cursor":
+        print("{}")
+    return 0
 
 
 def turn_off(undo, reason):
@@ -138,7 +168,8 @@ def hook(agent="claude"):
         signal.setitimer(signal.ITIMER_REAL, PATIENCE)
     try:
         seen, environment = [], dict(os.environ)
-        reason = judge_for(agent, json.load(sys.stdin), environment, seen) or save_before(agent, seen, environment)
+        event = json.load(sys.stdin)
+        reason = judge_for(agent, event, environment, seen) or save_before(agent, seen, environment, event.get("tool_use_id"))
         if hasattr(signal, "setitimer"):
             signal.setitimer(signal.ITIMER_REAL, 0)
     except TooLong:
@@ -197,11 +228,12 @@ def ago(when):
 def summary(undo, step, after):
     """In a few words, what is different after a step."""
     count = {"A": 0, "D": 0, "M": 0}
-    for status, _, _, _ in undo.changes(step["tree"], after["tree"]):
+    tree, state = step.get("after", [after["tree"], after["state"]])
+    for status, _, _, _ in undo.changes(step["tree"], tree):
         count["M" if status == "T" else status] += 1
     count["D"] += sum(not os.path.lexists(os.path.join(undo.project, path)) for path, _ in step.get("aside", []))
     words = ["%d %s" % (count[key], name) for key, name in (("D", "gone"), ("M", "changed"), ("A", "new")) if count[key]]
-    words += ["git"] if undo.git_changes(step["state"], after["state"]) else []
+    words += ["git"] if undo.git_changes(step["state"], state) else []
     return ", ".join(words)
 
 
@@ -240,7 +272,7 @@ def show_step(undo, number):
             later = undo.save("look", kind="look")
             undo.forget_last(later)
         print("%d, %s, %s: %s\n" % (number, ago(step["time"]), step["agent"], step["what"]), flush=True)
-        text = undo.git("diff-tree", "-r", "-p", "--stat", "--no-renames", step["tree"], later["tree"])
+        text = undo.git("diff-tree", "-r", "-p", "--stat", "--no-renames", step["tree"], step["after"][0] if "after" in step else later["tree"])
     sys.stdout.flush()
     os.write(1, text or b"No file is different.\n")
     return 0
@@ -257,6 +289,10 @@ def tell(done, what, report):
         print("  git: %s" % line)
     for path, reason in report["kept"]:
         print("  NOT put back: %s (%s)" % (path, reason))
+    for path, both in report["yours"][:10]:
+        print("  kept as it is: %s (you changed it%s)" % (path, " after the agent did" if both else ""))
+    if len(report["yours"]) > 10:
+        print("  and %d more" % (len(report["yours"]) - 10))
     if not any(report[name] for name in ("files", "removed", "git", "kept")):
         print("  Nothing was different.")
 
@@ -297,7 +333,7 @@ def time_travel(given, folder):
             undone = next((one for one in undo.log() if one["id"] == step["to"]), step)
             tell("Did it again:", undone["what"], report)
         else:
-            step, report = undo.undo(given.number, [os.path.join(folder, one) for one in given.only], given.just)
+            step, report = undo.undo(given.number, [os.path.join(folder, one) for one in given.only], given.just, given.all)
             tell("Took back:" if step["kind"] == "action" else "Went back to before:", step["what"], report)
             print("\nThis is an undo that you can undo: homebound redo" if not given.only and not given.just else
                   "\nTo take this back too: homebound undo %d" % undo.log()[-1]["id"])
@@ -336,6 +372,7 @@ def undo_parser(commands):
     one.add_argument("number", nargs="?", type=int)
     one.add_argument("--only", action="append", default=[], metavar="PATH", help="only this file or folder")
     one.add_argument("--just", action="store_true", help="only what this one action changed, and keep what came after it")
+    one.add_argument("--all", action="store_true", help="also what you changed yourself since then")
     add("redo", "Take back the last undo.")
     add("log", "List the actions that can be undone.").add_argument("-n", type=int, default=15, help="how many")
     add("show", "Show what an action changed.").add_argument("number", type=int)
@@ -363,9 +400,10 @@ def main(arguments=None):
     one.add_argument("--remove", action="store_true", help="switch it off again")
     one = commands.add_parser("hook", help="Read a tool call from standard input and answer it.")
     one.add_argument("--agent", choices=agents.AGENTS, default="claude")
+    one.add_argument("--after", action="store_true", help="the call is over")
     given = parser.parse_args(arguments)
     if given.action == "hook":
-        return hook(given.agent)
+        return after(given.agent) if given.after else hook(given.agent)
     if given.action == "setup":
         return set_up(given.agent, given.remove)
     try:

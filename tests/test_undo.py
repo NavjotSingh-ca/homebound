@@ -87,6 +87,14 @@ class UndoTest(unittest.TestCase):
         self.assertIsNone(self.ask(command), command)
         self.sh(command)
 
+    def act_fully(self, command, call=None):
+        """The same with the hook that runs after the command."""
+        event = {"tool_name": "Bash", "cwd": self.app, "tool_input": {"command": command}, **({"tool_use_id": call} if call else {})}
+        self.assertEqual(self.homebound("hook", data=json.dumps(event)).stdout, "", command)
+        self.sh(command)
+        said = self.homebound("hook", "--after", data=json.dumps(event))
+        self.assertEqual((said.returncode, said.stdout, said.stderr), (0, "", ""))
+
     def undo(self, *words):
         said = self.homebound("undo", *words)
         self.assertEqual((said.returncode, said.stderr), (0, ""), said.stdout + said.stderr)
@@ -368,7 +376,7 @@ class UndoTest(unittest.TestCase):
         undo.write_log(steps)
         undo.tidy()
         self.assertEqual([one["id"] for one in undo.log()], [one["id"] for one in steps[1:]])
-        self.assertEqual(sorted(map(int, os.listdir(undo.at + "/git/refs/steps") or [])), [one["id"] for one in steps[1:]])
+        self.assertEqual(sorted(int(one) for one in os.listdir(undo.at + "/git/refs/steps") if one.isdigit()), [one["id"] for one in steps[1:]])
 
     def test_a_copy_that_fails_means_no_to_what_loses_work(self):
         self.assertIsNone(self.ask("make"))
@@ -397,6 +405,86 @@ class UndoTest(unittest.TestCase):
         steps = [one["id"] for one in Undo(self.app, self.environment).log()]
         self.assertEqual(steps, sorted(set(steps)))
         self.assertGreaterEqual(len(steps), 9)
+
+    def test_your_own_edits_stay(self):
+        self.write("b.txt", "b")
+        self.act_fully("rm a.txt; echo agent > src/b.txt; echo agent > b.txt; echo new > agent.txt", "call-1")
+        self.write("src/deep/c.txt", "mine")
+        self.write("mine.txt", "mine")
+        self.write("b.txt", "mine, after the agent")
+        said = self.undo()
+        found = look(self.app)
+        self.assertEqual([found[name][1] for name in ("a.txt", "src/b.txt", "src/deep/c.txt", "mine.txt", "b.txt")],
+                         [b"a\n", b"b\n", b"mine", b"mine", b"mine, after the agent"])
+        self.assertNotIn("agent.txt", found)
+        self.assertIn("b.txt (you changed it after the agent did)", said)
+        self.assertIn("mine.txt (you changed it)", said)
+        self.homebound("redo")
+        self.assertEqual(look(self.app)["src/b.txt"][1], b"agent\n")
+        self.assertEqual(look(self.app)["mine.txt"][1], b"mine")
+        self.undo("--all")
+        found = look(self.app)
+        self.assertEqual(found["b.txt"][1], b"b")
+        self.assertNotIn("mine.txt", found)
+
+    def test_your_own_commits_stay(self):
+        self.act_fully("echo agent > a.txt; git commit -qam agent; git branch -D side")
+        self.write("mine.txt", "mine")
+        self.sh("git add mine.txt; git commit -qm mine")
+        commit = self.sh("git rev-parse HEAD").stdout
+        said = self.undo()
+        self.assertEqual(self.sh("git rev-parse HEAD").stdout, commit)
+        self.assertIn("on which you made a commit", said)
+        self.assertIn("side", self.sh("git branch").stdout)
+        self.assertEqual(look(self.app)["a.txt"][1], b"a\n")
+
+    def test_the_moment_after(self):
+        """Only the call that was asked about last, and only if it is over."""
+        self.act_fully("echo 1 > one", "x")
+        undo = Undo(self.app, self.environment)
+        self.assertIn("after", undo.log()[-1])
+        for before, later in (({"tool_use_id": "1"}, {"tool_use_id": "2"}), ({"tool_input": {"command": "make &"}},) * 2,
+                              ({"tool_input": {"command": "make", "run_in_background": True}},) * 2, ({}, {"tool_input": {"command": "other"}})):
+            event = {"tool_name": "Bash", "cwd": self.app, "tool_input": {"command": "make"}}
+            self.homebound("hook", data=json.dumps({**event, **before}))
+            self.homebound("hook", "--after", data=json.dumps({**event, **later}))
+            self.assertNotIn("after", undo.log()[-1], (before, later))
+        for text in ("", "{", "[]", "null", '{"tool_name": 3}'):
+            self.assertEqual(self.homebound("hook", "--after", data=text).returncode, 0)
+
+    def test_random_with_your_edits(self):
+        """As the next test, but the user is at work too. What each of them did last to a file decides."""
+        chance = random.Random(SEED)
+        names = ["a.txt", "src/b.txt", "new/x", "y", "q.env", "mine/1", "mine/2"]
+        for turn in range(ROUNDS):
+            self.fresh()
+            moments = []
+            for step in range(chance.randint(1, 5)):
+                command = chance.choice([
+                    "rm -rf %s" % chance.choice(names), "echo %d > a.txt" % step, "mkdir -p new && echo %d > new/x" % step, "git add -A",
+                    "git add -A && git commit -qm x", "git reset -q --hard", "git clean -fdxq", "git stash -qu", "rm -rf src mine", "rm -rf new src y",
+                    "cp a.txt y", "sed -i s/a/z/ a.txt", "true > y; ls", "git checkout -q -f side"])
+                before = look(self.app)
+                self.act_fully(command)
+                moments.append((before, look(self.app)))
+                for name in chance.sample(names, chance.randint(0, 2)):
+                    if not os.path.isfile(os.path.dirname(os.path.join(self.app, name))):
+                        self.write(name, "user %d %d" % (turn, step))
+            now, pick = look(self.app), chance.randrange(len(moments))
+            steps = [one["id"] for one in Undo(self.app, self.environment).log() if one["kind"] == "action"]
+            self.assertEqual(len(steps), len(moments))
+            last = {}
+            for number in range(pick, len(moments)):
+                before, later = moments[number]
+                following = moments[number + 1][0] if number + 1 < len(moments) else now
+                for who, one, two in (("agent", before, later), ("user", later, following)):
+                    last.update({path: who for path in set(one) | set(two) if one.get(path, (0, 0))[1] != two.get(path, (0, 0))[1]})
+            want = {path: source[path][1] for path in set(now) | set(moments[pick][0])
+                    for source in [now if last.get(path) == "user" else moments[pick][0]] if path in source}
+            said = self.homebound("undo", str(steps[pick]))
+            with self.subTest(turn=turn, seed=SEED):
+                self.assertNotIn("NOT", said.stdout + said.stderr)
+                self.assertEqual({path: one[1] for path, one in look(self.app).items()}, want)
 
     def test_random(self):
         """Random work and random commands. An undo to any of them has to give exactly what was there, and a redo what came after."""
