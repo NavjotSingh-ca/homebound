@@ -86,7 +86,8 @@ OUTPUTS = {
     "mkdocs": "-d --site-dir", "hugo": "-d --destination", "jekyll": "-d --destination", "helm": "-d --destination --output-dir",
     "xcodebuild": "-derivedDataPath -archivePath -exportPath -resultBundlePath", "unar": "-o", "http": "-o --output",
     "bazel": "--output_base --output_user_root",
-    "docker": "-o --iidfile --cidfile --metadata-file", "sphinx-build": "-d", "redis-cli": "--rdb", "gifsicle": "-o --output",
+    "docker": "-o --iidfile --cidfile --metadata-file", "sphinx-build": "-d", "redis-cli": "--rdb", "pg_restore": "-f --file", "hf": "--local-dir --cache-dir",
+    "huggingface-cli": "--local-dir --cache-dir", "gdown": "-O --output", "gifsicle": "-o --output",
 }
 GUESSED = set("-o -out -outdir -output -output-directory --output --out --outfile --outFile --out-file --output-file --outputFile "
               "--outdir --outDir --out-dir --output-dir --outputDir --output-directory --output-path --dist-dir --dest-dir "
@@ -97,6 +98,12 @@ OTHER_O = {"grep", "egrep", "fgrep", "zgrep", "rg", "ag", "ack", "ssh", "sshfs",
 
 # What these are told is for another computer or a container, so an `--output /x` in there means nothing here.
 ELSEWHERE = {"ssh", "mosh", "heroku", "fly", "flyctl", "vagrant", "multipass", "lxc", "incus", "minikube", "limactl", "ansible"}
+AWAY = {"exec", "shell", "ssh", "-H", "--host"}  # the same for a program that homebound does not know, as in `adb shell rm x`
+DELETERS = {"rm", "rmdir", "unlink", "shred", "rimraf"}
+TALKS = {"echo", "printf", "print", "man", "tldr", "info", "cheat", "which", "type", "whereis", "whence", "where", "hash", "apropos",
+         "whatis", "say", "figlet", "cowsay", "logger", "notify-send", "test", "[", "expr", "basename", "dirname", "seq", "jq", "ls",
+         "cat", "head", "tail", "wc", "diff", "stat", "file", "brew", "apt", "apt-get", "dnf", "pacman", "apk", "grep", "egrep", "fgrep",
+         "zgrep", "rg", "ag", "ack", "pgrep", "pkill", "killall", "complete", "compgen", "claude", "codex", "gemini", "llm"}
 
 # Programs that change the files or folders they are given, with the options that make them do so, if they need one, and
 # after a "/" the ones that stop them.
@@ -109,6 +116,7 @@ EDITS = {
     "ruff": "--fix format / --check --diff",
     "yq": "-i --inplace", "dos2unix": "", "mogrify": "", "strip": "/ -o", "jpegoptim": "", "optipng": "", "tidy": "-m -modify",
     "ed": "", "ex": "", "mdformat": "/ --check", "swiftformat": "/ --lint", "ktlint": "-F --format", "phpcbf": "",
+    "exiftool": "-overwrite_original -overwrite_original_in_place -delete_original",
     "sips": "-z -Z -s -r -c -f / --out -o",
     "plutil": "-convert -replace -insert -remove / -o", "detox": "/ -n", "wipefs": "", "mkswap": "",
 }
@@ -123,7 +131,7 @@ MAKES = {"cargo new": 1, "cargo init": 1, "npm create": 2, "npm init": 2, "pnpm 
          "django-admin startproject": 2, "rails new": 1, "uv init": 1, "uv venv": 1, "poetry new": 1, "flutter create": 1,
          "meson setup": 1, "composer create-project": 2, "helm create": 1, "jekyll new": 1, "hugo new": 2, "mix new": 1,
          "dart create": 1, "npx degit": 1, "virtualenv": 0, "venv": 0, "degit": 1, "sphinx-build": 1, "mksquashfs": 1, "xxd": 1,
-         "svn checkout": 2, "svn co": 2, "svn export": 2, "hg clone": 2}
+         "svn checkout": 2, "svn co": 2, "svn export": 2, "hg clone": 2, "copier copy": 2}
 
 # Variables that move what a program changes to another place, for the names of the programs that read them.
 STEERS = {"GIT_DIR": "git", "GIT_WORK_TREE": "git", "CARGO_TARGET_DIR": "cargo", "GOBIN": "go", "PIP_TARGET": "pip",
@@ -140,7 +148,7 @@ def code(form):
 
 # What the simplest programs in Python, JavaScript, Ruby, Perl and PHP use to change a file whose name they spell out.
 REMOVES = code(r"\b(?:rmtree|unlink|unlinkSync|os\.remove|fs\.remove|removeSync|removedirs|rmdir|rmdirSync|rmSync|promises\.rm|fs\.rm"
-               r"|rm_rf|rm_r|rm_f|File\.delete|Deno\.remove)"
+               r"|rm_rf!?|rm_r|rm_f|File\.delete|File\.rm!?|Deno\.remove|file\.remove|(?<![\w.])rm(?=\())"
                r"\s*\(?\s*@")
 WRITES = [code(form) for form in (
     r"\b(?:writeFile|writeFileSync|appendFile|appendFileSync|truncate|truncateSync|mkdir|mkdirSync|makedirs|mkdir_p|mkpath"
@@ -152,12 +160,28 @@ WRITES = [code(form) for form in (
 REMOVES_PATH = code(r"\bPath\(\s*@\s*\)\s*\.\s*(?:unlink|rmdir)\b")
 MOVES = code(r"\b(rename|renames|renameSync|move|copy|copy2|copyfile|copytree|copyFile|copyFileSync|cpSync|symlink|symlinkSync"
              r"|urlretrieve)"
-             r"\s*\(\s*@\s*,\s*@")
-RUNS = code(r"\b(?:system|popen|execSync|child_process\.exec|shell_exec|getoutput|Popen|check_call|check_output|(?:subprocess|sp)\.\w+)\s*\(?\s*@")
+             r"\s*\(?\s*@\s*,\s*@")
+RUNS = code(r"\b(?:system|os\.execute|popen|execSync|child_process\.exec|shell_exec|getoutput|Popen|check_call|check_output|(?:subprocess|sp)\.\w+)\s*\(?\s*@")
 RUNS_LIST = re.compile(r"\b(?:run|call|Popen|check_call|check_output)\(\s*\[([^][()]*)\]|\b(?:spawnSync|spawn|execFileSync|execFile)\(\s*(['\"][^)]*)\)")
 ONE = code("@")
+# What `settled` works out before any of these is asked.
+CONSTANT = code(r"(?:^|(?<=[;\n{]))[ \t]*(?:const |let |var |my )?(?P<name>\$?[A-Za-z_]\w*)[ \t]*=[ \t]*@[ \t]*(?=[;\n]|$)")
+HOME = code(r"\b(?:os\.path\.)?expanduser\(\s*@\s*\)")
+JOIN = code(r"\b(?:os\.)?path\.(?:join|resolve)\(\s*@\s*,\s*@\s*(?P<more>,|\))")
+JOIN_ANY = code(r"\b(?:os\.)?path\.(?:join|resolve)\(\s*@\s*,\s*[\w.\[\]]+\s*\)")  # `os.path.join("../x", name)`
+SLASH = code(r"\bPath\(\s*@\s*\)\)?\s*/\s*@")
+SLASH_ANY = code(r"\bPath\(\s*@\s*\)\s*/\s*[A-Za-z_]\w*")
+WRAPPED = code(r"\(\s*Path\(\s*@\s*\)\s*\)")
+PLACEHOLDER = re.compile(r"""\bf(['"])([^'"{}\n]*/[^'"{}\n]*)\{[^{}'"\n]*\}([^'"\n]*)\1""")  # f"../x/{name}"
+CHDIR = code(r"\bchdir\(?\s*@\s*\)?")
 SQL_WRITES = re.compile(r"\b(insert\s+(or|into)|update\s+\w|delete\s+from|drop\s|create\s|alter\s|replace\s+into|vacuum"
                         r"|reindex)|\.(import|restore|read)\b", re.I)
+
+# The commands of sqlite3 and psql, inside their own text, that write a file or run a shell command.
+SQL_FILES = re.compile(r"""(?:^|[\n;]|\\\\)\s*(?:\.(?:output|once|backup|save|log|clone|trace)(?:\s+(?:main|--?\w+))*|\\(?:o|out|g|w|write|log))
+                       \s+(['"]?)([^'"\s|;][^'"\n;]*)\1|\bvacuum\s+(?:\w+\s+)?into\s+(['"])([^'"]+)\3
+                       |\\copy\b[^\n]*?\bto\s+(['"])([^'"]+)\5""", re.I | re.X)
+SQL_RUNS = re.compile(r"(?:^|[\n;])\s*(?:\.(?:shell|system)\s+|\\!\s*|(?:\.(?:output|once)|\\(?:o|g))\s+\|)([^\n]+)", re.I)
 
 ADDRESS = r"(?:.*[;{}])?\s*(?:(?:\d+|\$|/(?:\\.|[^/\\])*/I?)(?:,(?:\d+|\$|/(?:\\.|[^/\\])*/I?))?)?\s*!?\s*"
 SED_WRITES = re.compile(ADDRESS + r"(?:[wW]\s+|s([^\w\s\\])(?:\\.|(?!\1)[^\\])*\1(?:\\.|(?!\1)[^\\])*\1[gpiIeEmM0-9]*w\s+)(\S.*)")
@@ -166,6 +190,38 @@ SED_RUNS = re.compile(ADDRESS + r"e\s+(\S.*)")
 
 def spelled(match, number=0):
     return next((match.group(letter + str(number)) for letter in "abc" if match.group(letter + str(number)) is not None), "")
+
+
+def quoted(text):
+    return '"%s"' % text
+
+
+def settled(text, home):
+    """Source code with the simplest names, joins and f-strings worked out, so that a path stands in full."""
+    if len(text) > 100000:
+        return text
+    names = {}
+    for found in CONSTANT.finditer(text):
+        names.setdefault(found["name"], []).append(spelled(found))
+    for name, given in names.items():
+        # Only a name that gets one value, and no other one anywhere.
+        if len(given) == 1 and len(re.findall(r"(?<![\w$.])%s\s*(?:[-+*/|]|\*\*|//)?=(?!=)" % re.escape(name), text)) == 1:
+            text = re.sub(r"(?<=[(,\[/+ ])%s(?=\s*[),\]/+;\n]|\.(?:unlink|rmdir|write))" % re.escape(name),
+                          lambda _, value=given[0]: quoted(value), text)
+    if home:
+        text = HOME.sub(lambda found: quoted(home + spelled(found)[1:] if spelled(found)[:2] in ("~", "~/") else spelled(found)), text)
+    text = PLACEHOLDER.sub(lambda found: quoted(found[2] + "_" + re.sub(r"\{[^{}]*\}", "_", found[3])), text)
+    for _ in range(8):
+        before = text
+        text = JOIN.sub(lambda found: (quoted(os.path.join(spelled(found), spelled(found, 1))) if found["more"] == ")" else
+                                       "os.path.join(" + quoted(os.path.join(spelled(found), spelled(found, 1))) + ","), text)
+        text = JOIN_ANY.sub(lambda found: quoted(os.path.join(spelled(found), "_")), text)
+        text = SLASH.sub(lambda found: "Path(%s)" % quoted(os.path.join(spelled(found), spelled(found, 1))), text)
+        text = SLASH_ANY.sub(lambda found: "Path(%s)" % quoted(os.path.join(spelled(found), "_")), text)
+        text = WRAPPED.sub(lambda found: "Path(%s)" % quoted(spelled(found)), text)
+        if text == before:
+            break
+    return text
 
 
 def tool_name(name):
@@ -218,6 +274,8 @@ class Tools:
         method = getattr(self, "tool_" + name.replace("-", "_"), None)
         if name in ELSEWHERE or method and method(args, state):
             return
+        if name not in WORKERS and name not in OUTPUTS and name not in TALKS:
+            self.runs_deleter(args, state)
         first = words_in(args, OUTPUTS.get(name, "").split() + WORKERS.get(name, ("",))[0].split())
         if name in WORKERS:
             self.works(name, args, first, state)
@@ -241,6 +299,15 @@ class Tools:
             place = 0
         if place is not None and len(first) > place:
             self.writes(first[place], state)
+
+    def runs_deleter(self, args, state):
+        """An unknown program may run what it is given: `somewrapper --fast rm -rf ../x`."""
+        for place, arg in enumerate(args):
+            if isinstance(arg, Field) and arg.text in AWAY:
+                return
+            if isinstance(arg, Field) and arg.text.rsplit("/", 1)[-1] in DELETERS:
+                self.launch(args[place:], state)
+                return
 
     # ── Helpers ──
 
@@ -366,8 +433,10 @@ class Tools:
 
     def tool_vim(self, args, state):
         """`vim -c wq FILE` and `vim -es FILE`."""
-        texts = [arg.text for arg in args if isinstance(arg, Field)]
+        texts = [re.sub(r"((?:^|\|)\+?)\s*:+", r"\1", arg.text) for arg in args if isinstance(arg, Field)]
         for text in texts:
+            for found in re.finditer(r"(?:^|\|)\+?\s*!(.+)", text):
+                self.command_text(Field(found[1]), state)
             for found in re.finditer(r"(?:^|\|)\+?\s*w(?:rite)?!?\s+(\S+)", text):
                 self.writes(Field(found[1]), state)
         if any(re.match(r"-\w*[eE]s", text) or re.search(r"(^|\|)\s*(\+|%?)(w|wq|x|wa|wqa|up|update|argdo|bufdo)!?(\s|$|\|)", text)
@@ -388,8 +457,43 @@ class Tools:
         told = [arg.source if isinstance(arg, Mystery) else arg.text for arg in rest[1:]]
         text = self.input(self.source, state) if not told else None
         told += [text.text if isinstance(text, Field) else text.source] if text else [".read"] if self.source and not told else []
+        for one in told:
+            self.sql_leaves(one, state)
         if rest and SQL_WRITES.search(" ".join(told)):
             self.writes(rest[0], state)
+
+    def sql_leaves(self, text, state):
+        for found in SQL_FILES.finditer(text):
+            target = (found[2] or found[4] or found[6]).strip()
+            if target.lower() not in ("stdout", "stderr", "off", "on"):
+                self.writes(Field(target), state)
+        for found in SQL_RUNS.finditer(text):
+            self.command_text(Field(found[1]), state)
+
+    def tool_psql(self, args, state):
+        text = self.input(self.source, state) if self.source else None
+        told = [value for value in named(args, {"-c", "--command"})] + ([text] if text else [])
+        for one in told:
+            self.sql_leaves(one.source if isinstance(one, Mystery) else one.text, state)
+
+    def tool_expect(self, args, state):
+        for body in named(args, {"-c"}):
+            for spawned in re.findall(r"\bspawn\s+([^\n;]+)", plain(body) or ""):
+                self.command_text(Field(spawned), state)
+
+    def tool_qemu_img(self, args, state):
+        rest = words_in(args, ("-f", "-O", "-o", "-b", "-F", "-m", "-l", "-S", "-t", "-T"))
+        what = plain(rest[0]) if rest else None
+        if what in ("convert", "dd") and len(rest) > 1:
+            self.writes(rest[-1], state)
+        elif what in ("create", "resize", "commit", "rebase", "amend") and len(rest) > 1:
+            self.writes(rest[1], state)
+
+    def tool_az(self, args, state):
+        words = [plain(arg) for arg in args]
+        if "download" in words or "download-batch" in words:
+            for target in named(args, {"-f", "--file", "-d", "--destination"}):
+                self.writes(target, state)
 
     def tool_svn(self, args, state):
         rest = words_in(args, ("-m", "-r", "-F", "--depth", "--username", "--password", "--message", "--revision"))
@@ -592,6 +696,8 @@ class Tools:
             elif re.fullmatch(r"-[bBdEiIqsSuvOP]*m", option) and args and isinstance(args[0], Field):
                 self.any_program(args[0].text, args[1:], state)
                 return True
+        if args and (plain(args[0]) or "").rsplit("/", 1)[-1] == "homebound":
+            return self.launch(args, state)
         self.code_in_file(args, state)
         if any(plain(arg) == "install" for arg in args):  # setup.py
             for target in named(args, {"--prefix", "--root", "--home", "--install-lib"}):
@@ -624,6 +730,39 @@ class Tools:
     def tool_php(self, args, state):
         self.source_code(named(args, {"-r"}), state)
 
+    def tool_brew(self, args, state):
+        if "dump" in map(plain, args):
+            for target in named(args, {"--file"}):
+                self.writes(target, state)
+
+    def tool_lua(self, args, state):
+        self.source_code(named(args, {"-e"}), state)
+
+    tool_luajit = tool_Rscript = tool_julia = tool_elixir = tool_lua
+
+    def tool_nu(self, args, state):
+        for body in named(args, {"-c", "--commands"}):
+            self.command_text(body, state)
+
+    def tool_pwsh(self, args, state):
+        """Only the ways in which PowerShell deletes."""
+        for body in named(args, {"-c", "-Command", "-command"}):
+            for found in re.finditer(r"(?:^|[;|{(\n])\s*(?:Remove-Item|ri|rm|del|erase|rd|rmdir)\b([^;|}\n]*)", plain(body) or "", re.I):
+                for word in re.findall(r"""(?:^|\s)(?!-)['"]?([^\s'",$]+)""", found[1]):
+                    self.change(Field(word), state, core.STAY, "delete")
+
+    tool_powershell = tool_pwsh
+
+    def tool_duckdb(self, args, state):
+        rest = words_in(args, ("-cmd", "-init", "-separator", "-c", "-s"))
+        told = [plain(arg) or "" for arg in rest[1:] + named(args, {"-c", "-s", "-cmd"})]
+        for one in told:
+            self.sql_leaves(one, state)
+            for found in re.finditer(r"\bto\s+(['\"])([^'\"]+)\1", one, re.I):
+                self.writes(Field(found[2]), state)
+        if rest and SQL_WRITES.search(" ".join(told)):
+            self.writes(rest[0], state)
+
     def tool_osascript(self, args, state):
         for body in named(args, {"-e"}):
             for found in re.finditer(r'do shell script "((?:[^"\\]|\\.)*)"', body.text if isinstance(body, Field) else ""):
@@ -637,11 +776,22 @@ class Tools:
             text = self.script_in(args[0], state)
             if text is not None:
                 self.source_code([text], state)
+                return
+            text = self.on_disk(args[0], state)
+            if text is not None:
+                self.loosely(args[0].text, lambda: self.source_code([text], state))
 
     def source_code(self, texts, state):
         """Checks the file names that stand in full in calls that write or delete. This finds only the simplest cases."""
         for text in texts:
             text = text.text if isinstance(text, Field) else text.source if isinstance(text, Mystery) else ""
+            text = settled(text, self.policy.environment.get("HOME"))
+            step = CHDIR.search(text)
+            if step and spelled(step) and state.folders is not None:  # what comes after it runs there
+                there = self.run_cd([Field(spelled(step))], state)[0]
+                self.source_code([Field(text[: step.start()])], state)
+                self.source_code([Field(text[step.end() :])], there if there is not None else state)
+                continue
             moves = "chdir" in text  # then other paths than full ones say nothing
 
             def ask(target, last, verb):

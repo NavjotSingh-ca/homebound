@@ -10,8 +10,9 @@ import itertools
 import os
 import re
 import shlex
+import time
 
-from . import core
+from . import core, unsaved
 from .find import ACTIONS, File, Tests, file_at, files_below
 from .parts import NUMBER, Field, Known, Mystery, Refuse, fill, in_folder, options, pattern, with_arguments
 from .programs import Programs, has
@@ -29,6 +30,15 @@ CHANGES = re.compile(r"(?:^|[^\w.-])(?:%s)\s|>(?!&|\s*/dev/)" % "|".join(
     "cp ln install touch mkdir tee sed chmod chown chgrp rsync scp tar unzip zip gzip gunzip git curl wget patch perl xargs "
     "find sort split npx npm pnpm yarn make docker podman eval sh bash zsh".split()))
 DESTROYS = ("delete", "move", "destroy", "empty")  # doing this to all of a folder is too much, even inside the project
+# Programs that change no files, unless the shell writes their output to one.
+READERS = set("cd pushd popd dirs ls ll dir tree pwd echo printf cat bat head tail less more wc grep egrep fgrep rg ag ack zgrep zcat diff "
+              "cmp comm file stat du df which type command whereis whoami id groups uname hostname date cal uptime env printenv set "
+              "unset export local declare typeset readonly alias unalias read true false : test [ [[ let shift exit return break "
+              "continue wait jobs fg bg sleep seq expr basename dirname realpath readlink jq sort uniq cut tr rev fold column nl od "
+              "xxd hexdump strings md5sum sha1sum sha256sum shasum cksum b2sum ps top htop pgrep kill pkill killall lsof netstat ss "
+              "ping dig host nslookup ssh man tldr help history trap homebound shellcheck cloc tokei".split())
+GIT_READS = set("status log diff show branch remote rev-parse ls-files ls-tree ls-remote blame grep describe shortlog reflog tag "
+                "rev-list cat-file for-each-ref merge-base name-rev whatchanged count-objects var version help fetch push".split())
 SAFE_DEVICES = re.compile(r"/dev/(null|zero|stdout|stderr|tty|fd/\d+)$")
 
 
@@ -56,6 +66,9 @@ class State:
                 tuple(sorted(self.functions)))
 
 
+HOPEFUL = [False]  # set while a script on the disk is read: then what a variable may hold counts, though it may hold more
+
+
 def join(*states):
     """What is known if any of these may be the case. None stands for a point that is never reached."""
     states = [state for state in states if state is not None]
@@ -73,7 +86,7 @@ def join(*states):
         values = {}
         for name in set(first.values) | set(other.values):
             mine, theirs = first.values.get(name), other.values.get(name)
-            both = None if None in (mine, theirs) else mine | theirs
+            both = (mine or theirs if HOPEFUL[0] else None) if None in (mine, theirs) else mine | theirs
             values[name] = both if both is None or len(both) <= MOST else None
         first.values = Known(values)
         first.functions.update(other.functions)
@@ -142,9 +155,15 @@ def brace_range(inside):
     return None
 
 
+class Enough(Exception):
+    """A script on the disk is too long to be read to its end."""
+
+
 class Shell(Programs, Tools, Values):
     def __init__(self, policy, folder):
         self.policy, self.calls = policy, 0
+        self.acts = False  # may this change any file?
+        self.until = None  # when to stop reading a script
         # The disk is read before the command runs, so what the command does to links itself is kept here.
         self.made = set()  # places where it puts a link, or a folder that may hold one
         self.removed = set()  # places that it deletes or moves away: a link in there may be gone
@@ -152,6 +171,7 @@ class Shell(Programs, Tools, Values):
         self.source = None  # where the command reads its standard input from, as values.feed gives it
         self.around = None  # the same for the brackets or the loop that it stands in
         self.scripts = {}  # place -> the text that it writes to a file there, to be followed if it runs that file
+        self.unstashed = False  # it brings back a stash, which is then saved nowhere
         self.git_aliases = {}  # git's own names for commands, set with `git config` or `git -c`
         self.aliases = {}  # what `alias` sets, since some shells use it at once
         self.risky = set()  # variables that were given a deleting command at some point
@@ -165,6 +185,7 @@ class Shell(Programs, Tools, Values):
         try:
             script = read(command)
         except (CannotRead, RecursionError) as error:
+            self.acts = True
             if DELETES.search(command) or CHANGES.search(command):
                 raise Refuse("homebound cannot read this command (%s), and it seems to change files. Split it into "
                              "simpler commands." % error)
@@ -497,6 +518,8 @@ class Shell(Programs, Tools, Values):
         self.substitutions(redirect.target, state)
         if redirect.op not in (">", ">>", ">|", "&>", "&>>", "<>", ">&"):
             return
+        if not SAFE_DEVICES.match(redirect.target.source) and not re.fullmatch(r"\d+|-", redirect.target.source):
+            self.acts = True
         for way in self.expand(redirect.target, state):
             for field in way:
                 if redirect.op == ">&" and isinstance(field, Field) and re.fullmatch(r"\d*-?", field.text):
@@ -519,6 +542,36 @@ class Shell(Programs, Tools, Values):
 
     def launch(self, args, state):
         """Follows one command, given as fields."""
+        if not self.policy.loose:
+            return self.launch_one(args, state)
+        if time.monotonic() > self.until:
+            raise Enough
+        try:
+            return self.launch_one(args, state)
+        except Refuse as reason:
+            if getattr(reason, "sure", False):
+                raise
+            return state, state
+
+    def note_act(self, args):
+        """Remembers if this command may change something."""
+        name = plain_name(args[0].text) if isinstance(args[0], Field) else None
+        texts = [arg.text if isinstance(arg, Field) else "?" for arg in args[1:]]
+        if name == "git":
+            words = [text for text in texts if not text.startswith("-")]
+            reads = words[:1] == [] or words[0] in GIT_READS and not (
+                words[0] in ("branch", "tag", "remote", "reflog") and len(words) + sum(t.startswith("-") for t in texts) > 1)
+        elif name == "find":
+            reads = not any(text in ACTIONS or text == "-delete" or text.startswith("-f") and text != "-follow" for text in texts)
+        elif name == "sed":
+            reads = not any(text.startswith(("-i", "--in-place", "-n -i", "-ni")) or re.match(r"-[nErsz]*i", text) for text in texts)
+        elif name in ("xargs", "fd"):
+            reads = True  # what they run is followed by itself
+        else:
+            reads = name in READERS and not (name == "sort" and any(text.startswith(("-o", "--output")) for text in texts))
+        self.acts = self.acts or not reads
+
+    def launch_one(self, args, state):
         self.calls += 1
         if self.calls > 20000:
             raise Refuse("This command can go too many ways for homebound to check. Split it up.")
@@ -530,6 +583,9 @@ class Shell(Programs, Tools, Values):
             self.touches(target, state, "prepare the project in")
         if not args:
             return state, state
+        self.note_act(args)
+        if found["writes"]:
+            self.acts = True
         if found["folders"] or found["sets"]:
             inner = state.copy()
             for name, value in found["sets"]:
@@ -567,6 +623,9 @@ class Shell(Programs, Tools, Values):
             if text is not None:
                 self.follow_script(text, [Field(name)] + args, state)
                 return state, state
+            text = self.on_disk(Field(name), state) if "/" in name else None
+            if text is not None:
+                self.loosely(name, lambda: self.follow_script(text, [Field(name)] + args, state))
             action = lambda args, state: self.any_program(plain_name(name), args, state)
         try:
             return action(args, state) or (state, state)
@@ -767,6 +826,43 @@ class Shell(Programs, Tools, Values):
             text = self.input(self.source, state)
             if text is not None:
                 self.command_text(text, state)
+        else:
+            text = self.on_disk(args[0], state)
+            if text is not None:
+                self.loosely(args[0].text, lambda: self.command_text(text, state, given=args))
+
+    def on_disk(self, target, state):
+        """The text of a script that stands in the project already, or None."""
+        if self.policy.loose or isinstance(target, Mystery) or target.has_glob() or (
+                state.folders is None and not target.text.startswith("/")):
+            return None
+        for place in self.spots(target, state):
+            if any(core.inside(folder, place) for folder in self.policy.folders):
+                try:
+                    if os.path.isfile(show(place)) and os.path.getsize(show(place)) < 200000:
+                        with open(show(place), encoding="utf-8") as file:
+                            text = file.read()
+                        return None if "\0" in text else Field(text)
+                except (OSError, ValueError):
+                    pass
+        return None
+
+    def loosely(self, name, run):
+        """Follows a script that was there before. It is refused only if it certainly deletes something outside.
+
+        All else that homebound does not know or does not like is let through here: a project's own scripts often write to
+        other folders on purpose, and what they need may only be set when they run.
+        """
+        self.policy.loose, HOPEFUL[0], self.until = True, True, time.monotonic() + 2
+        try:
+            run()
+        except Refuse as reason:
+            if getattr(reason, "sure", False):
+                raise Refuse("The script %s does this: %s" % (shorten(name), reason))
+        except (Enough, RecursionError, CannotRead):
+            pass
+        finally:
+            self.policy.loose, HOPEFUL[0] = False, False
 
     run_sh = run_zsh = run_dash = run_ksh = run_ash = run_fish = run_csh = run_tcsh = run_bash
 
@@ -1135,6 +1231,10 @@ class Shell(Programs, Tools, Values):
             if verb in DESTROYS and not tests.narrow():
                 self.policy.ask(top, verb)
             self.policy.ask_within(top, verb)
+            if verb in ("delete", "destroy"):
+                self.keep(top, verb, lambda names: any(
+                    tests.finds(file_at(start.text, top, top + names[:end]), action)
+                    for end in (range(len(names) + 1) if trees else [len(names)])))
             if verb in ("delete", "move"):
                 self.removed.add(top)
             for guarded in self.policy.guarded:
@@ -1224,6 +1324,11 @@ class Shell(Programs, Tools, Values):
             isinstance(a, Field) and re.match(r"-[0-9acdlnpswtTuUWX]*i", a.text) for a in plain)
         if name in verbs or inline:
             verb = verbs.get(name, "edit")
+            beyond = [arg.text for arg in plain if isinstance(arg, Field) and "{}/" in arg.text]
+            if any(".." in text.split("/") for text in beyond):
+                raise Refuse("homebound cannot tell where `%s` leads. Name the files without `..`." % beyond[0])
+            if beyond:  # `rm -rf {}/x` goes through a link, where `rm -rf {}` stops at it
+                every_match(verb, False, True)
             trees = has(found, "-r", "-R", "--recursive") or name in ("rimraf", "trash", "trash-put", "del-cli")
             through = verb in ("destroy", "empty", "change", "write to") and not has(found, "-h", "--no-dereference")
             every_match(verb, trees, through or verb == "replace" and has(found, "-f", "--force"))
@@ -1370,6 +1475,8 @@ class Shell(Programs, Tools, Values):
             except core.Unclear as error:
                 raise unclear(target.text, error)
             self.policy.ask(place, verb)
+            if verb in ("delete", "destroy"):
+                self.keep(place, verb)
             places.append(place)
             if verb in ("delete", "move"):
                 self.removed.add(place)
@@ -1377,6 +1484,23 @@ class Shell(Programs, Tools, Values):
                 for link in self.halfway(target.text.rstrip("/"), folder, state):
                     self.policy.ask(link, verb)
         return places
+
+    def keep(self, place, verb, chosen=lambda names: True, inside_project=True):
+        """With "keep_unsaved", raises Refuse if a folder, or what is chosen of it, holds work that git has not saved.
+
+        A file that a command names by itself is not asked about: that is hardly ever a mistake.
+        """
+        folder = show(place)
+        if not self.policy.keep_unsaved or inside_project and not core.under(self.policy.project, place):
+            return
+        if os.path.islink(folder) or not os.path.isdir(folder):
+            return
+        top, found = unsaved.below(folder)
+        top = self.policy.locate(top) if top else ()
+        names = [name for name in found if core.under(place, top + tuple(name.rstrip("/").split("/")))
+                 and chosen((top + tuple(name.rstrip("/").split("/")))[len(place) :])]
+        if names:
+            unsaved.refuse(verb if verb.startswith("git") else "This command", [], names, folder)
 
     def halfway(self, text, folder, state):
         """The links that `rm link/` may stop at on a Mac, which follows one link there, where Linux follows all."""
@@ -1489,6 +1613,9 @@ class Shell(Programs, Tools, Values):
         for one in self.now(lead, state):
             for place in self.spots(one, state, core.STAY if deep else core.FOLLOW):
                 self.policy.ask_some(place, pattern, verb, everything, deep, without)
+                if verb in ("delete", "destroy"):
+                    self.keep(place, verb, lambda names: pattern is None or any(
+                        matches(pattern, name) for name in (names if deep else names[:1])))
                 if verb in ("delete", "move") and (deep or pattern is None):
                     self.removed.add(place)
                 elif verb in ("delete", "move") and os.path.isdir(show(place)):

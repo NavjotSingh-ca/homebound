@@ -644,6 +644,18 @@ class CommandTest(Project):
         self.settings(guard=["oldName"])
         self.assertIsNotNone(self.ask("grep -rl oldName . --exclude-dir=.git | xargs sed -i s/oldName/newName/"))
 
+    def test_git_does_not_delete_guarded_files(self):
+        self.settings(guard=["src/deep"])
+        for command in ("git rm -f .homebound.json", "git rm -rf .", "git mv .homebound.json x", "git rm -r src",
+                        "git checkout old -- .homebound.json", "git restore -s old .homebound.json", "git rm -f .home*",
+                        "cd src && git rm -f ../.homebound.json", "git -C src rm -r deep", "git rm -r src/deep/x"):
+            with self.subTest(command=command):
+                self.assertIn("guarded", self.ask(command) or "")
+        for command in ("git rm src/a.py", "git rm -r build", "git mv notes.txt b.txt", "git checkout .", "git restore src",
+                        "git checkout main", "git rm --cached .homebound.json", "git rm -rn ."):
+            with self.subTest(command=command):
+                self.assertIsNone(self.ask(command))
+
     def test_settings(self):
         self.settings(also_allow=["../other"], guard=["src/deep"])
         self.assertIsNone(self.ask("rm -rf ../other/keep.txt shared/keep.txt"))

@@ -32,3 +32,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: sudo /usr/bin/python3 tests/fuzz_shell.py 10000 1
+  real-accidents:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: sudo /usr/bin/python3 bench/replay.py

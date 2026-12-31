@@ -25,7 +25,8 @@ WRAPPERS = {  # with their options that take a value
     "watchexec": ("-w", "-e", "-i", "-s", "-d", "--watch", "--exts", "--ignore", "--signal", "--debounce"),
     "npx": ("-p", "--package", "--prefix", "--cache", "-w", "--workspace"), "bunx": ("-p", "--package"),
     "pnpx": (), "shx": (), "cross-env": (), "cross-env-shell": (),
-    "dotenv": ("-e", "-v", "-f"),
+    "dotenv": ("-e", "-v", "-f"), "ts": ("-L", "-N", "-D", "-W"), "nsenter": ("-t", "-S", "-G", "--target", "--setuid", "--setgid"),
+    "retry": ("-t", "-d", "-m", "-s", "--times", "--delay", "--until", "--while"), "sem": ("-j", "--id", "--jobs"),
     "timeout": ("-s", "-k", "--signal", "--kill-after"), "gtimeout": ("-s", "-k", "--signal", "--kill-after"),
     "env": ("-u", "--unset", "-C", "--chdir", "-S", "--split-string"),
 }
@@ -44,7 +45,7 @@ RUNS = {  # the same for wrappers of two words
     ("mamba", "run"): ("-n", "-p", "--name", "--prefix", "--cwd"), ("perf", "stat"): ("-e", "-o", "-r", "--output"),
     ("perf", "record"): ("-e", "-o", "-F", "--output"), ("direnv", "exec"): (), ("op", "run"): (), ("doppler", "run"): (),
     ("mise", "exec"): (), ("aws-vault", "exec"): (), ("hatch", "run"): (), ("pixi", "run"): ("-e", "--environment"),
-    ("rye", "run"): (), ("volta", "run"): ("--node", "--npm", "--yarn"), ("fnm", "exec"): ("--using",), ("infisical", "run"): (),
+    ("rye", "run"): (), ("dotenvx", "run"): ("-f", "--env-file", "-e", "--env"), ("volta", "run"): ("--node", "--npm", "--yarn"), ("fnm", "exec"): ("--using",), ("infisical", "run"): (),
 }
 FETCHED = ("npx", "bunx", "pnpx", "npm", "pnpm", "yarn", "bun")  # these may name a version: `npx rimraf@5`
 PACKAGED = {"rimraf", "del", "del-cli", "trash", "shx", "cross-env"}  # `yarn rimraf x` runs these without a word between
