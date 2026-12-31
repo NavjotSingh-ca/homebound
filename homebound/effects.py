@@ -11,7 +11,7 @@ import os
 import re
 import shlex
 
-from . import core
+from . import core, unsaved
 from .find import ACTIONS, File, Tests, file_at, files_below
 from .parts import NUMBER, Field, Known, Mystery, Refuse, fill, in_folder, options, pattern, with_arguments
 from .programs import Programs, has
@@ -1136,6 +1136,10 @@ class Shell(Programs, Tools, Values):
             if verb in DESTROYS and not tests.narrow():
                 self.policy.ask(top, verb)
             self.policy.ask_within(top, verb)
+            if verb in ("delete", "destroy"):
+                self.keep(top, verb, lambda names: any(
+                    tests.finds(file_at(start.text, top, top + names[:end]), action)
+                    for end in (range(len(names) + 1) if trees else [len(names)])))
             if verb in ("delete", "move"):
                 self.removed.add(top)
             for guarded in self.policy.guarded:
@@ -1376,6 +1380,8 @@ class Shell(Programs, Tools, Values):
             except core.Unclear as error:
                 raise unclear(target.text, error)
             self.policy.ask(place, verb)
+            if verb in ("delete", "destroy"):
+                self.keep(place, verb)
             places.append(place)
             if verb in ("delete", "move"):
                 self.removed.add(place)
@@ -1383,6 +1389,23 @@ class Shell(Programs, Tools, Values):
                 for link in self.halfway(target.text.rstrip("/"), folder, state):
                     self.policy.ask(link, verb)
         return places
+
+    def keep(self, place, verb, chosen=lambda names: True, inside_project=True):
+        """With "keep_unsaved", raises Refuse if a folder, or what is chosen of it, holds work that git has not saved.
+
+        A file that a command names by itself is not asked about: that is hardly ever a mistake.
+        """
+        folder = show(place)
+        if not self.policy.keep_unsaved or inside_project and not core.under(self.policy.project, place):
+            return
+        if os.path.islink(folder) or not os.path.isdir(folder):
+            return
+        top, found = unsaved.below(folder)
+        top = self.policy.locate(top) if top else ()
+        names = [name for name in found if core.under(place, top + tuple(name.rstrip("/").split("/")))
+                 and chosen((top + tuple(name.rstrip("/").split("/")))[len(place) :])]
+        if names:
+            unsaved.refuse(verb if verb.startswith("git") else "This command", [], names, folder)
 
     def halfway(self, text, folder, state):
         """The links that `rm link/` may stop at on a Mac, which follows one link there, where Linux follows all."""
@@ -1495,6 +1518,9 @@ class Shell(Programs, Tools, Values):
         for one in self.now(lead, state):
             for place in self.spots(one, state, core.STAY if deep else core.FOLLOW):
                 self.policy.ask_some(place, pattern, verb, everything, deep, without)
+                if verb in ("delete", "destroy"):
+                    self.keep(place, verb, lambda names: pattern is None or any(
+                        matches(pattern, name) for name in (names if deep else names[:1])))
                 if verb in ("delete", "move") and (deep or pattern is None):
                     self.removed.add(place)
                 elif verb in ("delete", "move") and os.path.isdir(show(place)):

@@ -269,7 +269,7 @@ class Programs:
                 else:
                     names = unsaved.lost(what, args, folder)
                     if names:
-                        unsaved.refuse(what, args, names, folder)
+                        unsaved.refuse("git " + what, args, names, folder)
         if what == "stash" and first == "pop":
             self.unstashed = True
 
@@ -297,6 +297,9 @@ class Programs:
         rest = options(args, "-b", "-B", "--reason")[1]
         if what in ("add", "remove", "move"):
             self.git_in(here, state, "worktree %s" % what)
+        if self.policy.keep_unsaved and what == "remove" and rest and unsaved.said(options(args)[0], "-f", "--force"):
+            for place in self.spots(git_at(rest[0], here), state) if isinstance(rest[0], Field) else ():
+                self.keep(place, "git worktree remove", inside_project=False)
         for target in {"add": rest[:1], "remove": rest[:1], "move": rest[:2]}.get(what, []):
             self.change(git_at(target, here), state, core.STAY, "delete" if what == "remove" else "write to")
 

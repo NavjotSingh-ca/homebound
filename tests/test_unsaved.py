@@ -112,9 +112,45 @@ class UnsavedTest(unittest.TestCase):
         self.git("stash", "-u")
         self.yes("git reset --hard")
 
+    def test_folders_that_are_deleted(self):
+        self.write("src/c.txt", "work\n")
+        self.write("src/new.txt", "work\n")
+        self.write("draft/x.md", "work\n")
+        self.write("dist/out.js", "x")
+        self.write(".gitignore", "*.env\nnode_modules\ndist\n")
+        self.no("rm -rf src", "rm -rf src/", "rm -rf src/*", "rm src/*.txt", "rm -rf s*", "rm -rf draft", "cd src && rm -rf *",
+                "find src -name '*.txt' -delete", "find . -name src -exec rm -rf {} +", "find src -type f | xargs rm",
+                "rm -rf src/../src", "npx rimraf src", "d=src; rm -rf $d", "rm -rf src dist", "git rm -rf src")
+        self.yes("rm src/new.txt", "rm -f src/c.txt draft/x.md", "rm -rf dist", "rm -rf dist/*", "rm *.txt", "rm -rf src/*.py",
+                 "find . -name '*.pyc' -delete", "find src -name '*.log' -delete", "mv src lib", "rm -rf nothing",
+                 "rm -rf node_modules dist", "find .git -name '*.lock' -delete", "rm -rf .git/rebase-merge")
+        self.assertIn("src/new.txt", self.ask("rm -rf src"))
+        self.git("add", ".")
+        self.git("commit", "-qm", "two")
+        self.yes("rm -rf src", "rm -rf src/*", "rm -rf draft", "find src -name '*.txt' -delete", "git rm -rf src")
+
+    def test_other_repositories(self):
+        self.git("clone", "-q", self.app, "copy")
+        self.yes("rm -rf copy")
+        self.write("copy/a.txt", "work\n")
+        self.no("rm -rf copy")
+        self.git("worktree", "add", "-q", "tree", "other")
+        self.yes("git worktree remove --force tree")
+        self.write("tree/new.txt", "work\n")
+        self.no("git worktree remove --force tree", "git worktree remove -f tree")
+
+    def test_no_repository(self):
+        plain = tempfile.mkdtemp(dir=self.base)
+        os.makedirs(plain + "/src")
+        open(plain + "/src/x", "w").close()
+        with open(plain + "/.homebound.json", "w") as file:
+            file.write('{"keep_unsaved": true}')
+        self.app = plain
+        self.yes("rm -rf src", "git reset --hard")
+
     def test_off_by_default(self):
         self.write(".homebound.json", "{}")
-        self.yes("git reset --hard", "git clean -fdx", "git checkout .")
+        self.yes("git reset --hard", "git clean -fdx", "git checkout .", "rm -rf src")
         self.write(".homebound.json", '{"keep_unsaved": "yes"}')
         self.no("git status > x")
 

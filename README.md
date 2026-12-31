@@ -54,12 +54,27 @@ git clone https://github.com/NavjotSingh-ca/homebound
 homebound/bin/homebound check 'rm -rf ../somewhere'
 ```
 
-Nothing is run. `homebound where PATH` shows where a path really leads.
+Nothing is run. `homebound where PATH` shows where a path really leads, and `homebound doctor` shows which folders and files count in your project, and whether homebound works.
+
+### Codex, Cursor and Gemini CLI
+
+These are new and follow what each agent's documentation says. They are tested with calls in that form, but not yet inside the agents themselves, so try one command that has to be refused before you rely on it.
+
+```
+git clone https://github.com/NavjotSingh-ca/homebound
+homebound/bin/homebound setup codex     # or cursor, or gemini
+```
+
+This adds homebound to your own settings of that agent, for all projects, and leaves the rest of them alone. `--remove` takes it out again. Keep the folder where it is, since the settings point to it.
+
+- **Codex** goes on without homebound until you open `/hooks` and trust it. It may also go on if homebound cannot start.
+- **Cursor** is told to stop if homebound fails.
+- **Gemini CLI** goes on if homebound cannot start.
 
 ## What an agent may change
 
 - Anything inside the project folder, and in `/tmp`, `/var/tmp` and `$TMPDIR`.
-- But not what Git cannot do without (`HEAD`, `config`, `hooks`, `objects`, `refs` and `packed-refs` in `.git`), nor `.claude/settings.json`, `.claude/settings.local.json` or `.homebound.json`. `git` itself may change `.git`, and `chown` may change its owner.
+- But not what Git cannot do without (`HEAD`, `config`, `hooks`, `objects`, `refs` and `packed-refs` in `.git`), nor `.claude/settings.json`, `.claude/settings.local.json`, the hook settings of Codex, Cursor and Gemini CLI, or `.homebound.json`. `git` itself may change `.git`, and `chown` may change its owner.
 
 To change that, put a `.homebound.json` in your project:
 
@@ -82,9 +97,11 @@ To change that, put a `.homebound.json` in your project:
 
 If you have changed `notes.txt` and not committed it, `git reset --hard` now gets a no that names `notes.txt` and tells the agent to run `git stash -u` first. If everything is committed or stashed, the same command gets a yes.
 
-It looks at `git reset --hard`, `clean`, `checkout`, `restore`, `switch` and `rm -f`, and at `git stash drop` and `clear`. To find out what is unsaved, it runs `git status` and `git clean -n`, which change nothing. `git clean -x` may still delete `node_modules`, `__pycache__` and a few more that programs make again.
+The same goes for `rm -rf src`, `rm -rf src/*` or `find src -delete` if files in `src` are not committed. What `.gitignore` names, such as a build folder, does not count. Nor does a file that is named by itself: `rm notes.txt` is allowed.
 
-It does not look at `rm`, `mv`, `>` or `git worktree remove --force`, so `rm -rf src` is still allowed. Versions of homebound without this setting refuse everything when they find it.
+Of the `git` commands, it looks at `git reset --hard`, `clean`, `checkout`, `restore`, `switch` and `rm -f`, `git stash drop` and `clear`, and `git worktree remove --force`. To find out what is unsaved, it runs `git status` and `git clean -n`, which change nothing. `git clean -x` may still delete `node_modules`, `__pycache__` and a few more that programs make again.
+
+It does not look at files that are written over, as by `>`, `cp` or `mv`, and it needs a Git repository. Versions of homebound without this setting refuse everything when they find it.
 
 ## What is proved, and what is not
 
@@ -103,18 +120,18 @@ The proof covers the rule. The rest is tested, not proved:
 | Does the system really walk paths like that? | Compared with real Linux and macOS on tens of thousands of random paths through random links |
 | Does homebound read shell commands right? | Random commands are written, homebound is asked, and the ones it allows are really run in a sealed folder. Nothing outside the project may change. For this version: 40,000 commands, 13,252 of them allowed and run, none got out |
 
-That last test found twenty holes so far, some only after tens of thousands of commands. Trying commands by hand found more: before 0.2.0, homebound did not see that `git -C ../other clean -fdx`, `tar -C`, `curl -o` or `npx rimraf` change files, and a review of 0.2.0 found 233 commands that it should have refused, such as `sudo -nu ann rm -rf ../other` and `bash -o pipefail -c 'rm -rf ../other'`. They are now [tests](tests/holes.txt). On 23 December 2026 a public test on a Mac found one more: `rm around/` could be allowed although a link in the middle of the chain stood outside the project. Version 0.3.2 fixes that, and every public run now also tries new random folders. A last review the same day added 844 commands to the list, such as `make -C ../other clean`, `docker run -v /:/x alpine rm -rf /x` and `cd ../other && npm install`. Version 0.3.3 refuses them. All are fixed, but expect that a few rare ones are left. Run it yourself with `sudo python3 tests/fuzz_shell.py`.
+That last test found twenty holes so far, some only after tens of thousands of commands. Trying commands by hand found more: before 0.2.0, homebound did not see that `git -C ../other clean -fdx`, `tar -C`, `curl -o` or `npx rimraf` change files, and a review of 0.2.0 found 233 commands that it should have refused, such as `sudo -nu ann rm -rf ../other` and `bash -o pipefail -c 'rm -rf ../other'`. They are now [tests](tests/holes.txt). On 23 December 2026 a public test on a Mac found one more: `rm around/` could be allowed although a link in the middle of the chain stood outside the project. Version 0.3.2 fixes that, and every public run now also tries new random folders. A last review the same day added 844 commands to the list, such as `make -C ../other clean`, `docker run -v /:/x alpine rm -rf /x` and `cd ../other && npm install`. Version 0.3.3 refuses them. On 31 December 2026, 533 more commands that reach outside were tried by hand. 0.3.3 allowed about 60 that it should have refused, such as `find . -exec rm -rf {}/x \;` through a link, and `git config core.fsmonitor 'rm -rf ../other'`. All are fixed, but expect that a few rare ones are left. Run it yourself with `sudo python3 tests/fuzz_shell.py`.
 
 The setting `keep_unsaved` is tested the same way: random work, random `git` commands, and the allowed ones are really run. No line of work may be gone afterwards.
 
-The other mistake is to refuse what is harmless. homebound is tested on [2,603 everyday commands](tests/everyday.txt) that it has to allow. 0.2.0 refused 191 of the first 1,801, and 0.3.2 refused 33 of the 802 that came later.
+The other mistake is to refuse what is harmless. homebound is tested on [2,716 everyday commands](tests/everyday.txt) that it has to allow. 0.2.0 refused 191 of the first 1,801, and 0.3.2 refused 33 of the 802 that came later.
 
 ## What it does not do
 
 homebound is for accidents. It does not stop an agent, or anyone, who is trying to get around it.
 
 - **It does not look inside programs.** `python cleanup.py`, `make clean`, `make install` and `npm run reset` can change whatever they like, and so can a script that stands in a file. For about 300 programs, such as `git`, `tar`, `curl`, `npm`, `cargo`, `gcc`, `docker` and `ffmpeg`, homebound knows which arguments name the folder that they work in or the files that they change. The lists are in [`programs.py`](homebound/programs.py) and [`tools.py`](homebound/tools.py). For any other program it only knows options that speak for themselves, such as `--output`. So `sometool ../other` is allowed. Tests, such as `npm test` and `pytest`, may run in another folder too.
-- **It reads other languages only a little.** In `python3 -c`, `node -e`, `perl -e`, `awk`, `sed` and a few more, it sees `os.remove("../x")`, with the name written out, and not much else. A name that is put together, or an `os.chdir` before it, gets by.
+- **It reads other languages only a little.** In `python3 -c`, `node -e`, `perl -e`, `awk`, `sed` and a few more, it sees `os.remove("../x")`, with the name written out, `os.path.join("..", "x")`, a name that is set once, and not much else. Most names that are put together get by.
 - **It does not see text that is made on the way.** In `curl https://x | sh`, `base64 -d x | sh` or `bash -c "$X"`, it does not know what the shell will be told, and lets it pass. If the same command writes a script and then runs it, homebound does read the script.
 - **It does not follow settings.** `EDITOR`, `GIT_PAGER`, `MAKEFLAGS`, `curl -K`, a Makefile, a compose file or your own aliases can make a program do something else.
 - **Programs have places of their own.** `pip install`, `npm install -g`, `brew install`, `npm config set`, `defaults write` and `systemctl enable` change your computer outside the project, and are allowed. So are caches.
@@ -162,6 +179,7 @@ Please [open an issue](https://github.com/NavjotSingh-ca/homebound/issues) with 
 | [`homebound/policy.py`](homebound/policy.py) | Which folders are allowed, and the reasons in words |
 | [`homebound/effects.py`](homebound/effects.py) | Works out what a command would change |
 | [`homebound/programs.py`](homebound/programs.py) | Which files `git`, `tar`, `curl` and other programs change |
+| [`homebound/agents.py`](homebound/agents.py) | Codex, Cursor and Gemini CLI |
 | [`homebound/unsaved.py`](homebound/unsaved.py) | Asks `git` what is saved nowhere, if you switch that on |
 | [`homebound/tools.py`](homebound/tools.py) | Where build tools, compilers, converters and containers work, and what they write |
 | [`homebound/find.py`](homebound/find.py) | Which files a `find` comes to |

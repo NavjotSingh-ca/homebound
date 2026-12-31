@@ -29,7 +29,7 @@ def ask_git(folder, *words):
         raise Refuse("homebound could not ask git what is unsaved in %s (%s)." % (folder, type(error).__name__))
     if done.returncode:
         said = os.fsdecode(done.stderr).strip()
-        if "not a git repository" in said:
+        if "not a git repository" in said or "must be run in a work tree" in said:  # the second one inside .git
             return None
         raise Refuse("homebound could not ask git what is unsaved in %s: %s" % (folder, said[:200]))
     return os.fsdecode(done.stdout)
@@ -75,6 +75,24 @@ def cleaned(folder, args):
 
 def made_again(name):
     return name.endswith(".pyc") or bool(MADE_AGAIN & set(name.rstrip("/").split("/")))
+
+
+def below(folder):
+    """Unsaved files in a folder that is about to be deleted, as paths from the top of its repository, and that top.
+
+    What git ignores is not counted: a build folder, for example. A repository inside is asked for itself.
+    """
+    top = (ask_git(folder, "rev-parse", "--show-toplevel") or "").rstrip("\n")
+    if not top:
+        return "", []
+    found = []
+    for name in changed(folder, ["."], untracked=True):
+        inner = os.path.join(top, name)
+        if name.endswith("/") and os.path.lexists(os.path.join(inner, ".git")):
+            found += [name + one for one in changed(inner, untracked=True)]
+        elif not made_again(name):
+            found.append(name)
+    return top, found
 
 
 def holds_something(path):
@@ -161,6 +179,7 @@ def stashes(folder):
 
 def refuse(what, args, names, folder):
     listed = ", ".join(names[:5]) + (" and %d more" % (len(names) - 5) if len(names) > 5 else "")
-    raise Refuse("`git %s` would throw away work in %s that is saved nowhere: %s. First run `git stash %s` or commit, "
+    what = what if what == "This command" else "`%s`" % what
+    raise Refuse("%s would throw away work in %s that is saved nowhere: %s. First run `git stash %s` or commit, "
                  "as a command of its own, then try again. The user can also do it themselves."
-                 % (what, folder, listed, "-a" if what == "clean" and said(options(args)[0], "-x", "-X") else "-u"))
+                 % (what, folder, listed, "-a" if what == "`git clean`" and said(options(args)[0], "-x", "-X") else "-u"))
