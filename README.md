@@ -70,6 +70,22 @@ To change that, put a `.homebound.json` in your project:
 }
 ```
 
+### Keep work that is not saved yet
+
+`git reset --hard` stays in your project, so homebound allows it. It can still cost you a day of work. This setting makes homebound look first:
+
+```json
+{
+  "keep_unsaved": true
+}
+```
+
+If you have changed `notes.txt` and not committed it, `git reset --hard` now gets a no that names `notes.txt` and tells the agent to run `git stash -u` first. If everything is committed or stashed, the same command gets a yes.
+
+It looks at `git reset --hard`, `clean`, `checkout`, `restore`, `switch` and `rm -f`, and at `git stash drop` and `clear`. To find out what is unsaved, it runs `git status` and `git clean -n`, which change nothing. `git clean -x` may still delete `node_modules`, `__pycache__` and a few more that programs make again.
+
+It does not look at `rm`, `mv`, `>` or `git worktree remove --force`, so `rm -rf src` is still allowed. Versions of homebound without this setting refuse everything when they find it.
+
 ## What is proved, and what is not
 
 The rule that says yes or no is about 40 lines. It is written twice: in Python, which runs, and in [AnTT](https://github.com/anthropics/rattle/tree/main/antt), the proof language of Anthropic's Rattle. Two theorems are proved about it, with no axioms:
@@ -89,6 +105,8 @@ The proof covers the rule. The rest is tested, not proved:
 
 That last test found twenty holes so far, some only after tens of thousands of commands. Trying commands by hand found more: before 0.2.0, homebound did not see that `git -C ../other clean -fdx`, `tar -C`, `curl -o` or `npx rimraf` change files, and a review of 0.2.0 found 233 commands that it should have refused, such as `sudo -nu ann rm -rf ../other` and `bash -o pipefail -c 'rm -rf ../other'`. They are now [tests](tests/holes.txt). On 23 December 2026 a public test on a Mac found one more: `rm around/` could be allowed although a link in the middle of the chain stood outside the project. Version 0.3.2 fixes that, and every public run now also tries new random folders. A last review the same day added 844 commands to the list, such as `make -C ../other clean`, `docker run -v /:/x alpine rm -rf /x` and `cd ../other && npm install`. Version 0.3.3 refuses them. All are fixed, but expect that a few rare ones are left. Run it yourself with `sudo python3 tests/fuzz_shell.py`.
 
+The setting `keep_unsaved` is tested the same way: random work, random `git` commands, and the allowed ones are really run. No line of work may be gone afterwards.
+
 The other mistake is to refuse what is harmless. homebound is tested on [2,603 everyday commands](tests/everyday.txt) that it has to allow. 0.2.0 refused 191 of the first 1,801, and 0.3.2 refused 33 of the 802 that came later.
 
 ## What it does not do
@@ -106,7 +124,7 @@ homebound is for accidents. It does not stop an agent, or anyone, who is trying 
 - **Hard links and mounts look like any other file.** If a file in the project is a hard link to one elsewhere, a change to it changes both.
 - **It does not know what an archive or a clone brings.** In `tar xf a.tar && rm -rf x/y/`, `x/y` may be a link that came out of the archive. In a command of its own, homebound would see it.
 - **It checks only some tools of Claude Code**: Bash, Monitor, Write, Edit, MultiEdit and NotebookEdit. MCP servers, the PowerShell tool and commands inside a skill are not checked.
-- **It does not judge what happens inside the project.** `git reset --hard`, `git clean -fdx` and `rm -rf src` are allowed. So is unpacking an archive over your files. Commit often.
+- **It does not judge what happens inside the project.** `git reset --hard`, `git clean -fdx` and `rm -rf src` are allowed. So is unpacking an archive over your files. Commit often. For `git` there is [a setting](#keep-work-that-is-not-saved-yet) that helps.
 - **It does not guard reading.** An agent can still read files elsewhere.
 - **Things can change in between.** The proof assumes that nobody moves a folder between the check and the command.
 - **It is new.** Rattle and AnTT are a research preview that has not been audited, and nor has homebound.
@@ -143,6 +161,7 @@ Please [open an issue](https://github.com/NavjotSingh-ca/homebound/issues) with 
 | [`homebound/policy.py`](homebound/policy.py) | Which folders are allowed, and the reasons in words |
 | [`homebound/effects.py`](homebound/effects.py) | Works out what a command would change |
 | [`homebound/programs.py`](homebound/programs.py) | Which files `git`, `tar`, `curl` and other programs change |
+| [`homebound/unsaved.py`](homebound/unsaved.py) | Asks `git` what is saved nowhere, if you switch that on |
 | [`homebound/tools.py`](homebound/tools.py) | Where build tools, compilers, converters and containers work, and what they write |
 | [`homebound/find.py`](homebound/find.py) | Which files a `find` comes to |
 | [`homebound/values.py`](homebound/values.py) | What variables, `$(...)` and lists of files stand for |

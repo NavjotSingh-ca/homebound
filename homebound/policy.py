@@ -32,6 +32,7 @@ class Policy:
                 raise Refuse("%s allows the root folder. That would switch homebound off." % SETTINGS)
             if place not in self.folders:
                 self.folders.append(place)
+        self.keep_unsaved = settings["keep_unsaved"]
         self.guarded = []
         for text in GUARDED + list(settings["guard"]):
             for place in (self.project + tuple(p for p in text.split("/") if p), self.locate(self.full(text))):
@@ -49,7 +50,7 @@ class Policy:
             raise Refuse("homebound cannot tell where %s leads: %s." % (text, error))
 
     def settings(self):
-        found = {"also_allow": [], "guard": []}
+        found = {"also_allow": [], "guard": [], "keep_unsaved": False}
         path = os.path.join(show(self.project), SETTINGS)
         try:
             with open(path, encoding="utf-8") as file:
@@ -62,7 +63,13 @@ class Policy:
             raise Refuse("%s should hold a JSON object." % path)
         for name, value in given.items():
             if name not in found:
-                raise Refuse('%s has an unknown setting, "%s". It knows "also_allow" and "guard".' % (path, name))
+                raise Refuse('%s has an unknown setting, "%s". It knows "also_allow", "guard" and "keep_unsaved".'
+                             % (path, name))
+            if name == "keep_unsaved":
+                if not isinstance(value, bool):
+                    raise Refuse('In %s, "%s" should be true or false.' % (path, name))
+                found[name] = value
+                continue
             if not isinstance(value, list) or not all(isinstance(text, str) and text for text in value):
                 raise Refuse('In %s, "%s" should be a list of paths.' % (path, name))
             found[name] = value

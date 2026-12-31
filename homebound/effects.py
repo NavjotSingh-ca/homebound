@@ -152,6 +152,7 @@ class Shell(Programs, Tools, Values):
         self.source = None  # where the command reads its standard input from, as values.feed gives it
         self.around = None  # the same for the brackets or the loop that it stands in
         self.scripts = {}  # place -> the text that it writes to a file there, to be followed if it runs that file
+        self.unstashed = False  # it brings back a stash, which is then saved nowhere
         self.git_aliases = {}  # git's own names for commands, set with `git config` or `git -c`
         self.aliases = {}  # what `alias` sets, since some shells use it at once
         self.risky = set()  # variables that were given a deleting command at some point

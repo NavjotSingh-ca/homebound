@@ -6,7 +6,7 @@ the files that they change. What a program does beyond its arguments, homebound 
 
 import re
 
-from . import core
+from . import core, unsaved
 from .parts import Field, Mystery, Refuse, fill, in_folder, options, options_first, unknown_option, with_arguments
 from .values import HIDDEN
 from .wrappers import take_options
@@ -182,6 +182,8 @@ class Programs:
             self.gits.update(place + (".git",) for place in self.spots(here or Field("."), state) if state.folders)
         for spot in others or [here]:
             self.git_in(spot, state, what)
+            if self.policy.keep_unsaved and what in LOSES:
+                self.git_keeps(spot, state, what, rest)
 
     def git_setting(self, name, value):
         """`git -c NAME=VALUE`. Notes an alias, and gives the work tree that this sets."""
@@ -199,6 +201,26 @@ class Programs:
         for one in self.now(here, state):
             for place in self.spots(one, state):
                 self.policy.ask_within(place, "run `git %s` in" % what)
+
+    def git_keeps(self, here, state, what, args):
+        """Raises Refuse if git would throw away work that is neither committed nor stashed."""
+        first = plain(args[0]) if args else None
+        for one in self.now(here or Field("."), state):
+            for place in self.spots(one, state):
+                folder = "/" + "/".join(place)
+                if what == "stash":
+                    if first in ("drop", "clear") and unsaved.stashes(folder):
+                        raise Refuse("`git stash %s` would throw away stashed work in %s. `git stash pop` brings it back "
+                                     "instead. The user can also do it themselves." % (first, folder))
+                elif self.unstashed and unsaved.throws(what, args):
+                    raise Refuse("This brings back a stash and then runs `git %s`, which may throw it away. Run them as "
+                                 "two commands." % what)
+                else:
+                    names = unsaved.lost(what, args, folder)
+                    if names:
+                        unsaved.refuse(what, args, names, folder)
+        if what == "stash" and first == "pop":
+            self.unstashed = True
 
     def git_clone(self, args, state, here):
         found, rest = options(args, "-b", "-o", "-c", "-j", "-u", "--branch", "--origin", "--config", "--depth", "--jobs",
