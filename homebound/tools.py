@@ -696,6 +696,8 @@ class Tools:
             elif re.fullmatch(r"-[bBdEiIqsSuvOP]*m", option) and args and isinstance(args[0], Field):
                 self.any_program(args[0].text, args[1:], state)
                 return True
+        if args and (plain(args[0]) or "").rsplit("/", 1)[-1] == "homebound":
+            return self.launch(args, state)
         self.code_in_file(args, state)
         if any(plain(arg) == "install" for arg in args):  # setup.py
             for target in named(args, {"--prefix", "--root", "--home", "--install-lib"}):
@@ -774,6 +776,10 @@ class Tools:
             text = self.script_in(args[0], state)
             if text is not None:
                 self.source_code([text], state)
+                return
+            text = self.on_disk(args[0], state)
+            if text is not None:
+                self.loosely(args[0].text, lambda: self.source_code([text], state))
 
     def source_code(self, texts, state):
         """Checks the file names that stand in full in calls that write or delete. This finds only the simplest cases."""

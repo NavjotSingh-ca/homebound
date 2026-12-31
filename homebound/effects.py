@@ -10,6 +10,7 @@ import itertools
 import os
 import re
 import shlex
+import time
 
 from . import core, unsaved
 from .find import ACTIONS, File, Tests, file_at, files_below
@@ -29,6 +30,15 @@ CHANGES = re.compile(r"(?:^|[^\w.-])(?:%s)\s|>(?!&|\s*/dev/)" % "|".join(
     "cp ln install touch mkdir tee sed chmod chown chgrp rsync scp tar unzip zip gzip gunzip git curl wget patch perl xargs "
     "find sort split npx npm pnpm yarn make docker podman eval sh bash zsh".split()))
 DESTROYS = ("delete", "move", "destroy", "empty")  # doing this to all of a folder is too much, even inside the project
+# Programs that change no files, unless the shell writes their output to one.
+READERS = set("cd pushd popd dirs ls ll dir tree pwd echo printf cat bat head tail less more wc grep egrep fgrep rg ag ack zgrep zcat diff "
+              "cmp comm file stat du df which type command whereis whoami id groups uname hostname date cal uptime env printenv set "
+              "unset export local declare typeset readonly alias unalias read true false : test [ [[ let shift exit return break "
+              "continue wait jobs fg bg sleep seq expr basename dirname realpath readlink jq sort uniq cut tr rev fold column nl od "
+              "xxd hexdump strings md5sum sha1sum sha256sum shasum cksum b2sum ps top htop pgrep kill pkill killall lsof netstat ss "
+              "ping dig host nslookup ssh man tldr help history trap homebound shellcheck cloc tokei".split())
+GIT_READS = set("status log diff show branch remote rev-parse ls-files ls-tree ls-remote blame grep describe shortlog reflog tag "
+                "rev-list cat-file for-each-ref merge-base name-rev whatchanged count-objects var version help fetch push".split())
 SAFE_DEVICES = re.compile(r"/dev/(null|zero|stdout|stderr|tty|fd/\d+)$")
 
 
@@ -142,9 +152,15 @@ def brace_range(inside):
     return None
 
 
+class Enough(Exception):
+    """A script on the disk is too long to be read to its end."""
+
+
 class Shell(Programs, Tools, Values):
     def __init__(self, policy, folder):
         self.policy, self.calls = policy, 0
+        self.acts = False  # may this change any file?
+        self.until = None  # when to stop reading a script
         # The disk is read before the command runs, so what the command does to links itself is kept here.
         self.made = set()  # places where it puts a link, or a folder that may hold one
         self.removed = set()  # places that it deletes or moves away: a link in there may be gone
@@ -166,6 +182,7 @@ class Shell(Programs, Tools, Values):
         try:
             script = read(command)
         except (CannotRead, RecursionError) as error:
+            self.acts = True
             if DELETES.search(command) or CHANGES.search(command):
                 raise Refuse("homebound cannot read this command (%s), and it seems to change files. Split it into "
                              "simpler commands." % error)
@@ -498,6 +515,8 @@ class Shell(Programs, Tools, Values):
         self.substitutions(redirect.target, state)
         if redirect.op not in (">", ">>", ">|", "&>", "&>>", "<>", ">&"):
             return
+        if not SAFE_DEVICES.match(redirect.target.source) and not re.fullmatch(r"\d+|-", redirect.target.source):
+            self.acts = True
         for way in self.expand(redirect.target, state):
             for field in way:
                 if redirect.op == ">&" and isinstance(field, Field) and re.fullmatch(r"\d*-?", field.text):
@@ -520,6 +539,36 @@ class Shell(Programs, Tools, Values):
 
     def launch(self, args, state):
         """Follows one command, given as fields."""
+        if not self.policy.loose:
+            return self.launch_one(args, state)
+        if time.monotonic() > self.until:
+            raise Enough
+        try:
+            return self.launch_one(args, state)
+        except Refuse as reason:
+            if getattr(reason, "sure", False):
+                raise
+            return state, state
+
+    def note_act(self, args):
+        """Remembers if this command may change something."""
+        name = plain_name(args[0].text) if isinstance(args[0], Field) else None
+        texts = [arg.text if isinstance(arg, Field) else "?" for arg in args[1:]]
+        if name == "git":
+            words = [text for text in texts if not text.startswith("-")]
+            reads = words[:1] == [] or words[0] in GIT_READS and not (
+                words[0] in ("branch", "tag", "remote", "reflog") and len(words) + sum(t.startswith("-") for t in texts) > 1)
+        elif name == "find":
+            reads = not any(text in ACTIONS or text == "-delete" or text.startswith("-f") and text != "-follow" for text in texts)
+        elif name == "sed":
+            reads = not any(text.startswith(("-i", "--in-place", "-n -i", "-ni")) or re.match(r"-[nErsz]*i", text) for text in texts)
+        elif name in ("xargs", "fd"):
+            reads = True  # what they run is followed by itself
+        else:
+            reads = name in READERS and not (name == "sort" and any(text.startswith(("-o", "--output")) for text in texts))
+        self.acts = self.acts or not reads
+
+    def launch_one(self, args, state):
         self.calls += 1
         if self.calls > 20000:
             raise Refuse("This command can go too many ways for homebound to check. Split it up.")
@@ -531,6 +580,9 @@ class Shell(Programs, Tools, Values):
             self.touches(target, state, "prepare the project in")
         if not args:
             return state, state
+        self.note_act(args)
+        if found["writes"]:
+            self.acts = True
         if found["folders"] or found["sets"]:
             inner = state.copy()
             for name, value in found["sets"]:
@@ -568,6 +620,9 @@ class Shell(Programs, Tools, Values):
             if text is not None:
                 self.follow_script(text, [Field(name)] + args, state)
                 return state, state
+            text = self.on_disk(Field(name), state) if "/" in name else None
+            if text is not None:
+                self.loosely(name, lambda: self.follow_script(text, [Field(name)] + args, state))
             action = lambda args, state: self.any_program(plain_name(name), args, state)
         try:
             return action(args, state) or (state, state)
@@ -768,6 +823,43 @@ class Shell(Programs, Tools, Values):
             text = self.input(self.source, state)
             if text is not None:
                 self.command_text(text, state)
+        else:
+            text = self.on_disk(args[0], state)
+            if text is not None:
+                self.loosely(args[0].text, lambda: self.command_text(text, state, given=args))
+
+    def on_disk(self, target, state):
+        """The text of a script that stands in the project already, or None."""
+        if self.policy.loose or isinstance(target, Mystery) or target.has_glob() or (
+                state.folders is None and not target.text.startswith("/")):
+            return None
+        for place in self.spots(target, state):
+            if any(core.inside(folder, place) for folder in self.policy.folders):
+                try:
+                    if os.path.isfile(show(place)) and os.path.getsize(show(place)) < 200000:
+                        with open(show(place), encoding="utf-8") as file:
+                            text = file.read()
+                        return None if "\0" in text else Field(text)
+                except (OSError, ValueError):
+                    pass
+        return None
+
+    def loosely(self, name, run):
+        """Follows a script that was there before. It is refused only if it certainly deletes something outside.
+
+        All else that homebound does not know or does not like is let through here: a project's own scripts often write to
+        other folders on purpose, and what they need may only be set when they run.
+        """
+        self.policy.loose, self.until = True, time.monotonic() + 2
+        try:
+            run()
+        except Refuse as reason:
+            if getattr(reason, "sure", False):
+                raise Refuse("The script %s does this: %s" % (shorten(name), reason))
+        except (Enough, RecursionError, CannotRead):
+            pass
+        finally:
+            self.policy.loose = False
 
     run_sh = run_zsh = run_dash = run_ksh = run_ash = run_fish = run_csh = run_tcsh = run_bash
 

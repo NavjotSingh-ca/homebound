@@ -233,6 +233,7 @@ class Programs:
         if what not in LOSES and (isinstance(here, Mystery) or not here.text.startswith("/") and state.folders is None):
             return  # as in `cd "$REPO" && git commit`
         self.known(here, "change with git")
+        self.policy.risky = self.policy.risky or what in LOSES
         for one in self.now(here, state):
             for place in self.spots(one, state):
                 self.policy.ask_within(place, "run `git %s` in" % what)
@@ -626,6 +627,10 @@ class Programs:
     def run_gio(self, args, state):
         if args and plain(args[0]) in ("trash", "remove"):
             return self.run_rm(args[1:], state)
+
+    def run_homebound(self, args, state):
+        if args and plain(args[0]) in ("setup", "forget"):
+            raise Refuse("Only the user runs `homebound %s`." % args[0].text)
 
     # ── Programs that run another command ──
 

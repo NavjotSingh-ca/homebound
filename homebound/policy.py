@@ -5,7 +5,7 @@ import json
 import os
 import tempfile
 
-from . import core
+from . import core, undo
 from .effects import Refuse, matches, show
 
 SETTINGS = ".homebound.json"
@@ -27,15 +27,22 @@ class Policy:
         self.project = self.locate(project)
         settings = self.settings()
         self.folders = [self.project]
+        self.kept = [self.project]  # the folders that homebound can put back
         for text in list(settings["also_allow"]) + [self.temporary, "/tmp", "/var/tmp"] + list(extra):
             place = self.locate(self.full(text))
             if not place:
                 raise Refuse("%s allows the root folder. That would switch homebound off." % SETTINGS)
             if place not in self.folders:
                 self.folders.append(place)
+                if text in settings["also_allow"]:
+                    self.kept.append(place)
         self.keep_unsaved = settings["keep_unsaved"]
+        self.undo = settings["undo"]
+        self.asked = []  # what was allowed: pairs of a place and what a command does there
+        self.loose = False  # set while a script that stands on the disk is read: see Shell.loosely
+        self.risky = False  # may what was allowed lose work inside the project?
         self.guarded = []
-        for text in GUARDED + list(settings["guard"]):
+        for text in GUARDED + list(settings["guard"]) + [undo.store_folder(environment)]:
             for place in (self.project + tuple(p for p in text.split("/") if p), self.locate(self.full(text))):
                 if place not in self.guarded:
                     self.guarded.append(place)
@@ -51,7 +58,7 @@ class Policy:
             raise Refuse("homebound cannot tell where %s leads: %s." % (text, error))
 
     def settings(self):
-        found = {"also_allow": [], "guard": [], "keep_unsaved": False}
+        found = {"also_allow": [], "guard": [], "keep_unsaved": False, "undo": True}
         path = os.path.join(show(self.project), SETTINGS)
         try:
             with open(path, encoding="utf-8") as file:
@@ -64,9 +71,9 @@ class Policy:
             raise Refuse("%s should hold a JSON object." % path)
         for name, value in given.items():
             if name not in found:
-                raise Refuse('%s has an unknown setting, "%s". It knows "also_allow", "guard" and "keep_unsaved".'
+                raise Refuse('%s has an unknown setting, "%s". It knows "also_allow", "guard", "undo" and "keep_unsaved".'
                              % (path, name))
-            if name == "keep_unsaved":
+            if name in ("keep_unsaved", "undo"):
                 if not isinstance(value, bool):
                     raise Refuse('In %s, "%s" should be true or false.' % (path, name))
                 found[name] = value
@@ -81,6 +88,9 @@ class Policy:
     def ask(self, place, verb):
         """Raises Refuse unless the rule in core.py allows a change to this place."""
         if core.judge(self.folders, self.guarded, place):
+            self.note(place, verb)
+            return
+        if self.loose and verb not in ("delete", "destroy", "empty"):
             return
         for guarded in self.guarded:
             if core.under(tuple(map(core.fold, guarded)), tuple(map(core.fold, place))):
@@ -94,14 +104,24 @@ class Policy:
                              % (verb, show(place), show(guarded)))
         if place in self.folders:
             raise Refuse("This would %s all of %s." % (verb, show(place)))
-        raise Refuse("This would %s %s, which is outside the project folder, %s. If the user wants this, they can "
-                     "do it themselves, or list the folder under \"also_allow\" in %s."
-                     % (verb, show(place), show(self.project), SETTINGS))
+        reason = Refuse("This would %s %s, which is outside the project folder, %s. If the user wants this, they can "
+                        "do it themselves, or list the folder under \"also_allow\" in %s."
+                        % (verb, show(place), show(self.project), SETTINGS))
+        reason.sure = True
+        raise reason
+
+    def note(self, place, verb):
+        """Remembers what was allowed, so that it can be kept before it happens."""
+        if any(core.under(folder, place) for folder in self.kept):
+            self.asked.append((place, verb))
+            self.risky = self.risky or verb in ("delete", "destroy", "empty", "replace", "perhaps")
 
     def ask_within(self, place, verb):
         """Raises Refuse unless this place is an allowed folder, or stands in one."""
         if not any(core.under(folder, place) for folder in self.folders):
             self.ask(place, verb)
+        elif verb in ("delete", "move", "destroy", "empty", "replace"):
+            self.note(place, "perhaps")
 
     def ask_some(self, place, pattern, verb, everything, deep, without=()):
         """As `ask`, for things in a folder: children that match a pattern, or anything below it if `deep`.
@@ -110,6 +130,12 @@ class Policy:
         """
         if everything or not any(core.under(folder, place) for folder in self.folders):
             self.ask(place, verb)
+        if deep:
+            self.note(place, "perhaps")
+        elif os.path.isdir(show(place)):
+            for name in os.listdir(show(place)):
+                if pattern is None or matches(pattern, name):
+                    self.note(place + (name,), verb)
         folded = tuple(map(core.fold, place))
         for guarded in self.guarded:
             below = tuple(map(core.fold, guarded))

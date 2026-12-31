@@ -5,13 +5,16 @@ import json
 import os
 import signal
 import sys
+import time
 
 from . import __version__, agents, core
 from .effects import Refuse, Shell, show
 from .policy import Policy
+from .undo import Failed, Off, TooLarge, Undo, in_background, write_json
 
 FILE_TOOLS = {"Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path"}
 SHELL_TOOLS = ("Bash", "Monitor")
+PROGRAM = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin", "homebound")
 PATIENCE = 10  # seconds for one call. After the 20 in hooks.json, an older Claude Code would let the call go on.
 
 
@@ -30,8 +33,9 @@ def project_of(folder):
         at = os.path.dirname(at)
 
 
-def judge(event, environment):
-    """The reason to refuse a tool call, or None."""
+def judge(event, environment, seen=None):
+    """The reason to refuse a tool call, or None. Adds what it found out to `seen`: (what, tool, policy, may it act?)."""
+    seen = [] if seen is None else seen
     tool, given = event.get("tool_name"), event.get("tool_input") or {}
     if not isinstance(tool, str) or not isinstance(given, dict):
         return "homebound cannot read this call, so the answer is no."
@@ -54,8 +58,11 @@ def judge(event, environment):
             # Claude Code gives full paths. Should it ever leave this to the tool, `~` still means the home folder.
             for path in {text, home + text.strip()[1:] if text.strip() == "~" or text.strip().startswith("~/") else text}:
                 Shell(policy, folder).check_path(path, "write to")
+            seen.append((text, tool, policy, bool(policy.asked)))
         elif isinstance(given.get("command"), str):
-            Shell(Policy(project, environment), folder).check(given["command"])
+            shell = Shell(Policy(project, environment), folder)
+            shell.check(given["command"])
+            seen.append((given["command"], tool, shell.policy, shell.acts))
         elif given.get("command") is not None:
             return "homebound cannot read this call, so the answer is no."
     except Refuse as reason:
@@ -63,7 +70,7 @@ def judge(event, environment):
     return None
 
 
-def judge_for(agent, event, environment):
+def judge_for(agent, event, environment, seen=None):
     """As `judge`, for a call in the form of another agent."""
     try:
         calls, project = agents.event_of(agent, event, environment)
@@ -73,7 +80,52 @@ def judge_for(agent, event, environment):
         environment = {name: value for name, value in environment.items() if name != "CLAUDE_PROJECT_DIR"}
         if project:
             environment["CLAUDE_PROJECT_DIR"] = project
-    return next((reason for reason in (judge(call, environment) for call in calls) if reason), None)
+    return next((reason for reason in (judge(call, environment, seen) for call in calls) if reason), None)
+
+
+def save_before(agent, seen, environment):
+    """Makes a copy of the project before an action that may change it. Returns a reason to refuse the action, or None.
+
+    If there can be no copy, only an action that may lose work is refused.
+    """
+    seen = [one for one in seen if one[3] and one[2].undo]
+    if not seen:
+        return None
+    policy = seen[0][2]
+    undo = Undo(show(policy.project), environment)
+    if undo.why_off():
+        return None
+    risky = any(one[2].risky for one in seen)
+    try:
+        if not undo.ready():  # the first copy of a large project takes a while, so it goes on by itself if need be
+            in_background(PROGRAM, "save", "--project", show(policy.project), environment=environment)
+            end = time.monotonic() + 5
+            while not undo.ready():
+                if undo.why_off():
+                    return None
+                if time.monotonic() > end:
+                    return ("homebound is still making its first copy of this project, so that all can be undone. "
+                            "Try again in a moment.") if risky else None
+                time.sleep(0.02)
+        with undo.locked():
+            step = undo.save(" ".join(one[0] for one in seen), seen[0][1], agent, [pair for one in seen for pair in one[2].asked])
+        if undo.needs_tidying(step):
+            in_background(PROGRAM, "tidy", "--project", show(policy.project), environment=environment)
+    except Off as reason:
+        turn_off(undo, reason)
+    except TooLarge as reason:
+        return ("homebound said no. This would delete %s, which is too large to keep a copy of. The user can do it themselves."
+                % reason)
+    except (Failed, OSError) as reason:
+        if risky:
+            return ("homebound could not make a copy first (%s), so the answer to a command that may lose work is no. The user "
+                    "can do it themselves. `homebound forget` starts afresh, and {\"undo\": false} in .homebound.json switches this off." % reason)
+    return None
+
+
+def turn_off(undo, reason):
+    os.makedirs(undo.at, exist_ok=True)
+    write_json(undo.at + "/off", str(reason))
 
 
 def too_long(*_):
@@ -85,7 +137,8 @@ def hook(agent="claude"):
         signal.signal(signal.SIGALRM, too_long)
         signal.setitimer(signal.ITIMER_REAL, PATIENCE)
     try:
-        reason = judge_for(agent, json.load(sys.stdin), dict(os.environ))
+        seen, environment = [], dict(os.environ)
+        reason = judge_for(agent, json.load(sys.stdin), environment, seen) or save_before(agent, seen, environment)
         if hasattr(signal, "setitimer"):
             signal.setitimer(signal.ITIMER_REAL, 0)
     except TooLong:
@@ -110,8 +163,13 @@ def doctor(project, folder):
     print("May change too:   %s" % ", ".join(show(place) for place in policy.folders[1:]))
     guards = sorted({show(place) for place in policy.guarded if os.path.lexists(show(place))})
     print("Guarded:          %s" % (", ".join(os.path.relpath(place, home) for place in guards) or "nothing that is there now"))
+    undo = Undo(home)
+    off = "off in .homebound.json" if not policy.undo else undo.why_off()
+    steps = undo.log() if undo.ready() else []
+    print("Undo:             %s" % ("not possible: " + off if off else "%d actions saved in %s" % (
+        sum(one["kind"] == "action" for one in steps), undo.at) if steps else "on. The first copy is made before the first action."))
     print("Unsaved work:     %s" % ("kept" if policy.keep_unsaved else
-                                    'not looked at. Put {"keep_unsaved": true} in .homebound.json to keep it.'))
+                                    'not looked at' + (", but undo brings it back" if not off else "")))
     states = {True: "on", False: "not set up", None: "its settings cannot be read"}
     for agent in agents.AGENTS:
         print("%-17s %s" % (agents.FULL[agent] + ":", states[agents.is_on(agent, os.environ)]))
@@ -128,8 +186,130 @@ def doctor(project, folder):
     return 0 if good else 1
 
 
+def ago(when):
+    seconds = max(0, int(time.time() - when))
+    for size, name in ((86400, "day"), (3600, "hour"), (60, "minute")):
+        if seconds >= size:
+            return "%d %s%s ago" % (seconds // size, name, "s" if seconds >= 2 * size else "")
+    return "just now"
+
+
+def summary(undo, step, after):
+    """In a few words, what is different after a step."""
+    count = {"A": 0, "D": 0, "M": 0}
+    for status, _, _, _ in undo.changes(step["tree"], after["tree"]):
+        count["M" if status == "T" else status] += 1
+    count["D"] += sum(not os.path.lexists(os.path.join(undo.project, path)) for path, _ in step.get("aside", []))
+    words = ["%d %s" % (count[key], name) for key, name in (("D", "gone"), ("M", "changed"), ("A", "new")) if count[key]]
+    words += ["git"] if undo.git_changes(step["state"], after["state"]) else []
+    return ", ".join(words)
+
+
+def show_log(undo, most):
+    with undo.locked(30):
+        steps = [one for one in undo.log() if one["kind"] != "look"]
+        if not steps:
+            print("Nothing was saved for this project yet.")
+            return 0
+        now = undo.save("look", kind="look")
+        undo.forget_last(now)
+        found, later = [], now
+        for step in reversed(steps):
+            what = " ".join(step["what"].split())
+            found.append((str(step["id"]), ago(step["time"]), step["agent"], what if len(what) <= 60 else what[:57] + "...",
+                          summary(undo, step, later) or "-"))
+            later = step
+            if len(found) == most:
+                break
+    wide = [max(len(row[i]) for row in found) for i in range(4)]
+    for row in reversed(found):
+        print("%s  %s  %s  %s  %s" % (row[0].rjust(wide[0]), row[1].ljust(wide[1]), row[2].ljust(wide[2]), row[3].ljust(wide[3]), row[4]))
+    print("\n`homebound undo` takes back the last one that changed something, `homebound undo %s` all since %s." % (
+        found[0][0], found[0][0]))
+    return 0
+
+
+def show_step(undo, number):
+    with undo.locked(30):
+        steps = undo.log()
+        step = next((one for one in steps if one["id"] == number), None)
+        if step is None:
+            raise Failed("there is no action %d. `homebound log` lists them" % number)
+        later = next((one for one in steps if one["id"] > number), None)
+        if later is None:
+            later = undo.save("look", kind="look")
+            undo.forget_last(later)
+        print("%d, %s, %s: %s\n" % (number, ago(step["time"]), step["agent"], step["what"]), flush=True)
+        text = undo.git("diff-tree", "-r", "-p", "--stat", "--no-renames", step["tree"], later["tree"])
+    sys.stdout.flush()
+    os.write(1, text or b"No file is different.\n")
+    return 0
+
+
+def tell(done, what, report):
+    print("%s %s" % (done, " ".join(what.split())[:200]))
+    for name, words in (("files", "back"), ("removed", "removed")):
+        for path in report[name][:10]:
+            print("  %s: %s" % (path, words))
+        if len(report[name]) > 10:
+            print("  and %d more" % (len(report[name]) - 10))
+    for line in report["git"]:
+        print("  git: %s" % line)
+    for path, reason in report["kept"]:
+        print("  NOT put back: %s (%s)" % (path, reason))
+    if not any(report[name] for name in ("files", "removed", "git", "kept")):
+        print("  Nothing was different.")
+
+
+def time_travel(given, folder):
+    """The commands that work with the copies."""
+    project = os.path.realpath(given.project or os.environ.get("CLAUDE_PROJECT_DIR") or project_of(folder))
+    undo = Undo(project)
+    try:
+        if given.action == "save":
+            if given.background:
+                in_background(PROGRAM, "save", "--project", project)
+                return 0
+            if undo.why_off() or not Policy(project).undo:
+                return 0
+            undo.wait = 600  # nobody waits for this one
+            try:
+                with undo.locked(1 if undo.ready() else 0.1):
+                    if not undo.ready():
+                        undo.save("start", kind="look")
+            except Off as reason:
+                turn_off(undo, reason)
+            return 0
+        if given.action == "forget":
+            undo.forget()
+            print("All copies of %s are deleted." % project)
+            return 0
+        if undo.why_off():
+            raise Failed("there is no undo here: %s" % undo.why_off())
+        if given.action == "tidy":
+            undo.tidy()
+        elif given.action == "log":
+            return show_log(undo, given.n)
+        elif given.action == "show":
+            return show_step(undo, given.number)
+        elif given.action == "redo":
+            step, report = undo.redo()
+            undone = next((one for one in undo.log() if one["id"] == step["to"]), step)
+            tell("Did it again:", undone["what"], report)
+        else:
+            step, report = undo.undo(given.number, [os.path.join(folder, one) for one in given.only], given.just)
+            tell("Took back:" if step["kind"] == "action" else "Went back to before:", step["what"], report)
+            print("\nThis is an undo that you can undo: homebound redo" if not given.only and not given.just else
+                  "\nTo take this back too: homebound undo %d" % undo.log()[-1]["id"])
+            return 1 if report["kept"] else 0
+    except (Failed, OSError) as reason:
+        print("homebound: %s." % reason)
+        return 1
+    return 0
+
+
 def set_up(agent, remove):
-    program = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin", "homebound")
+    program = PROGRAM
     if not os.path.exists(program):
         print("Run this from a copy of the repository: git clone https://github.com/NavjotSingh-ca/homebound")
         return 1
@@ -146,6 +326,24 @@ def set_up(agent, remove):
     return 0
 
 
+def undo_parser(commands):
+    def add(name, about, shown=True):
+        one = commands.add_parser(name, description=about, **({"help": about} if shown else {}))
+        one.add_argument("--project", help="the project folder (default: the nearest one with .git)")
+        return one
+
+    one = add("undo", "Put everything back as it was before the last action of an agent, or before action NUMBER.")
+    one.add_argument("number", nargs="?", type=int)
+    one.add_argument("--only", action="append", default=[], metavar="PATH", help="only this file or folder")
+    one.add_argument("--just", action="store_true", help="only what this one action changed, and keep what came after it")
+    add("redo", "Take back the last undo.")
+    add("log", "List the actions that can be undone.").add_argument("-n", type=int, default=15, help="how many")
+    add("show", "Show what an action changed.").add_argument("number", type=int)
+    add("forget", "Delete all copies of this project.")
+    add("save", "Make the first copy now.", shown=False).add_argument("--background", action="store_true")
+    add("tidy", "Drop old copies.", shown=False)
+
+
 def main(arguments=None):
     parser = argparse.ArgumentParser(prog="homebound", description="Keeps AI coding agents inside a project folder.")
     parser.add_argument("--version", action="version", version=__version__)
@@ -156,6 +354,7 @@ def main(arguments=None):
         one = commands.add_parser(name, help=about, description=about)
         one.add_argument(what)
         one.add_argument("--project", help="the project folder (default: the nearest one with .git)")
+    undo_parser(commands)
     about = "Show what holds in this project, and whether homebound works."
     commands.add_parser("doctor", help=about, description=about).add_argument("--project", help="the project folder")
     about = "Switch homebound on for another agent, in your own settings of it."
@@ -169,7 +368,12 @@ def main(arguments=None):
         return hook(given.agent)
     if given.action == "setup":
         return set_up(given.agent, given.remove)
-    folder = os.getcwd()
+    try:
+        folder = os.getcwd()
+    except FileNotFoundError:  # it is what the agent deleted
+        folder = os.environ.get("PWD") or "/"
+    if given.action in ("undo", "redo", "log", "show", "save", "tidy", "forget"):
+        return time_travel(given, folder)
     try:
         if given.action == "doctor":
             return doctor(given.project, folder)
