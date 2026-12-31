@@ -1225,6 +1225,11 @@ class Shell(Programs, Tools, Values):
             isinstance(a, Field) and re.match(r"-[0-9acdlnpswtTuUWX]*i", a.text) for a in plain)
         if name in verbs or inline:
             verb = verbs.get(name, "edit")
+            beyond = [arg.text for arg in plain if isinstance(arg, Field) and "{}/" in arg.text]
+            if any(".." in text.split("/") for text in beyond):
+                raise Refuse("homebound cannot tell where `%s` leads. Name the files without `..`." % beyond[0])
+            if beyond:  # `rm -rf {}/x` goes through a link, where `rm -rf {}` stops at it
+                every_match(verb, False, True)
             trees = has(found, "-r", "-R", "--recursive") or name in ("rimraf", "trash", "trash-put", "del-cli")
             through = verb in ("destroy", "empty", "change", "write to") and not has(found, "-h", "--no-dereference")
             every_match(verb, trees, through or verb == "replace" and has(found, "-f", "--force"))

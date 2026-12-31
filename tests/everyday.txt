@@ -2674,3 +2674,44 @@ claude -p "rm the file ../x"
 git log --grep rm
 grep -r rm ..
 ls rm ../other
+python3 -c 'p="notes.txt"; open(p,"w").write("")'
+python3 -c 'p="../other/keep.txt"; print(open(p).read())'
+python3 -c 'p="../other/keep.txt"; d=open(p).read(); open("notes.txt","w").write(d)'
+python3 -c 'import os; os.chdir("src"); os.remove("a.py")'
+python3 -c 'import os; os.chdir("src"); os.remove("../notes.txt")'
+python3 -c 'import os; os.chdir("../other"); print(os.listdir("."))'
+python3 -c 'import os; print(os.path.join("..", "other"))'
+python3 -c 'import os; [os.remove(os.path.join("build", f)) for f in os.listdir("build")]'
+python3 -c 'from pathlib import Path; (Path("build")/"x").write_text("a")'
+python3 -c 'from pathlib import Path; print((Path("..")/"other"/"keep.txt").read_text())'
+python3 -c 'import os; print(os.path.expanduser("~/.bashrc"))'
+python3 -c 'name="../other"; print("rm", name)'
+python3 -c 'base="../other"; base="build"; open(base+"/x","w")'
+python3 -c 'n=1; open(f"build/{n}.txt","w").write("x")'
+python3 -c 'n=1; print(f"../other/{n}.txt")'
+python3 -c 'l=[1]; l.remove(1)'
+python3 - <<'EOF'⏎import json⏎src = "../other/keep.txt"⏎out = "notes.txt"⏎with open(src) as f, open(out, "w") as g:⏎    g.write(f.read())⏎EOF
+python3 - <<'EOF'⏎from pathlib import Path⏎p = Path("src/a.py")⏎p.write_text(p.read_text().replace("a", "../b"))⏎EOF
+node -e 'const p="../other/keep.txt"; console.log(require("fs").readFileSync(p,"utf8"))'
+node -e 'const path=require("path"); console.log(path.join("..","other"))'
+node -e 'require("fs").writeFileSync(require("path").join("build","x"),"")'
+perl -e 'print "rename"'
+lua -e 'print("rm")'
+Rscript -e 'x <- read.csv("../other/x.csv"); write.csv(x, "x.csv")'
+Rscript -e 'install.packages("dplyr")'
+julia -e 'using Pkg; Pkg.rm("JSON")'
+elixir -e 'IO.puts "hi"'
+pwsh -c 'Get-ChildItem ../other'
+pwsh -c 'Remove-Item -Recurse -Force build'
+nu -c 'ls ../other'
+duckdb x.db 'select * from read_csv("../other/x.csv")'
+duckdb x.db "copy t to 'out.csv'"
+exiftool ../other/x.jpg
+exiftool -overwrite_original build/x.jpg
+brew bundle --file=../other/Brewfile2 check
+hf download x --local-dir models
+find . -name node_modules -type d -exec rm -rf {}/.cache \;
+find build -name out.js -exec cp {} {}.bak \;
+find src -name '*.py' -exec sh -c 'echo "$1"' _ {} \;
+find src -type d -exec touch {}/__init__.py \;
+find . -maxdepth 2 -type d -name src -exec chmod 755 {}/a.py \;

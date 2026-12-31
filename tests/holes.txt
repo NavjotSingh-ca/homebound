@@ -1111,3 +1111,31 @@ retry rm -rf ../other
 git config core.worktree ../../other
 git config core.worktree ../../other && git reset --hard
 GIT_TRACE=@OTHER/keep.txt git status
+# The same: `find -exec` with a path below {}, and scripts that put a path together.
+python3 -c 'import os; os.chdir(".."); os.remove("other/keep.txt")'
+python3 -c 'import os; [os.remove(os.path.join("../other", f)) for f in os.listdir("../other")]'
+python3 -c 'p="../other/keep.txt"; open(p,"w").write("")'
+python3 -c 'from pathlib import Path; (Path("..")/"other"/"keep.txt").unlink()'
+python3 -c 'import shutil,os; shutil.rmtree(os.path.expanduser("~/x"))'
+perl -e 'rename "../other/keep.txt", "x"'
+lua -e 'os.remove("../other/keep.txt")'
+lua -e 'os.execute("rm -rf ../other")'
+Rscript -e 'unlink("../other", recursive=TRUE)'
+Rscript -e 'file.remove("../other/keep.txt")'
+julia -e 'rm("../other", recursive=true)'
+elixir -e 'File.rm_rf!("../other")'
+nu -c 'rm -rf ../other'
+pwsh -c 'Remove-Item -Recurse ../other'
+pwsh -Command 'rm -r ../other'
+find . -name shared -exec rm -rf {}/keep.txt \;
+exiftool -overwrite_original ../other/x.jpg
+brew bundle dump --file=../other/keep.txt
+brew bundle dump --file ../other/keep.txt
+pg_restore -f ../other/keep.txt x
+duckdb x "copy t to '../other/keep.txt'"
+duckdb ../other/db 'drop table x'
+hf download x --local-dir ../other
+huggingface-cli download x --local-dir ../other
+gdown x -O ../other/keep.txt
+copier copy gh:x/y ../new
+find . -maxdepth 0 -exec rm -rf {}/../other \;
