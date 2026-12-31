@@ -2,7 +2,7 @@
 
 [![tests](https://github.com/NavjotSingh-ca/homebound/actions/workflows/tests.yml/badge.svg)](https://github.com/NavjotSingh-ca/homebound/actions/workflows/tests.yml) [![proof](https://github.com/NavjotSingh-ca/homebound/actions/workflows/proof.yml/badge.svg)](https://github.com/NavjotSingh-ca/homebound/actions/workflows/proof.yml)
 
-**Undo for AI coding agents.** Whatever an agent does to your project, one command puts it back. What could not be put back, it is not allowed to do.
+**Undo for AI coding agents.** Whatever an agent does to your project, one command puts it back, and your own edits stay. What could not be put back, it is not allowed to do.
 
 ```console
 $ homebound log
@@ -35,7 +35,15 @@ We took 21 published reports of agents that destroyed somebody's work, and let e
 
 The one that is lost is [a test in Python that puts `rm -rf ~` together](https://github.com/anthropics/claude-code/issues/105342): no tool that reads commands can see that, and your home folder is not part of the copy. A sandbox helps there.
 
-Run it yourself with `sudo python3 bench/replay.py`. It also takes other tools: see `--help`. Please read the numbers for what they are. We chose the reports and wrote the replays, 13 of the 21 had to be rebuilt from a description, and homebound was improved until it did well on them. Accidents with a database or a server far away are not in the list, since nothing on your computer can undo those.
+Two other tools for Claude Code went through the same 21, in their default settings, on 31 December 2026:
+
+| | Stopped | Asked the user | Undone | Lost |
+|---|---|---|---|---|
+| homebound | 8 | 0 | 12 | 1 |
+| [agent-ctrlz](https://github.com/kushoevskiv/agent-ctrlz) 0.6.1, an undo tool | 0 | 7 | 9 | 5 |
+| [cc-safety-net](https://github.com/kenryu42/cc-safety-net) 2.13.0, a guard without undo | 13 | 0 | 0 | 8 |
+
+Run it yourself with `sudo python3 bench/replay.py`. It also takes other tools: see `--help`. Please read the numbers for what they are, above all those of the others. We chose the reports and wrote the replays, 13 of the 21 had to be rebuilt from a description, and homebound was improved until it did well on them, while the others never saw them before. They also do things that this does not measure: agent-ctrlz can bring back a Postgres database, for example. Accidents with a database or a server far away are not in the list, since nothing on your computer can undo those.
 
 ## What it does not let an agent do
 
@@ -111,7 +119,8 @@ This adds homebound to your own settings of that agent, for all projects, and le
 | Command | What it does |
 |---|---|
 | `homebound undo` | Takes back the last action that changed something. Again, and it takes back the one before |
-| `homebound undo 42` | Puts all back as it was before action 42 |
+| `homebound undo 42` | Takes back action 42 and all after it |
+| `homebound undo 42 --all` | The same, and your own changes since then too |
 | `homebound undo 42 --just` | Takes back only action 42, and keeps what came after it |
 | `homebound undo --only src/main.py` | Only this file or folder |
 | `homebound redo` | Takes back the undo |
@@ -123,7 +132,7 @@ In Claude Code you can also type `/homebound:undo`, or tell Claude to undo it. Y
 
 Good to know:
 
-- **What you change by hand right after an action counts as part of it**, until the next action begins. Nothing is lost, since `redo` brings it back.
+- **Your own edits and commits stay.** homebound notes how things stand right after each action, so it can tell your changes from the agent's. If you changed a file after the agent did, it stays as it is, and undo says so. For a command that goes on in the background it cannot tell, and then all that changed until the next action counts as the agent's.
 - **Not in the copy:** what `.gitignore` names and programs make again, such as `node_modules` and `dist`, ignored folders of more than 500 files or 20 MB, and files over 50 MB. If a command names one of these to delete it, homebound keeps it all the same, up to 10 GB, and otherwise says no. If a script deletes them, they are gone.
 - **The copies are private, not encrypted.** They stand in `~/.homebound`, which only you can read, and they hold your `.env`. They go after 30 days, or 1,000 actions.
 - **They are no backup.** They are on the same disk, and a program that deletes your home folder deletes them too.
@@ -182,7 +191,7 @@ That last test found twenty holes so far, some only after tens of thousands of c
 
 The setting `keep_unsaved` is tested the same way: random work, random `git` commands, and the allowed ones are really run. No line of work may be gone afterwards.
 
-Undo is tested with random projects, random files and random commands, `git` ones too: after an undo to any point, every file, its mode, `git status` and the staged changes have to be exactly as they were, and after a redo as they were before the undo. That is not proved.
+Undo is tested with random projects, random files and random commands, `git` ones too: after an undo to any point, if the user changed nothing in between, every file, its mode, `git status` and the staged changes have to be exactly as they were, and after a redo as they were before the undo. Another test mixes in random edits of the user, and checks that each file goes to whoever changed it last. None of that is proved.
 
 The other mistake is to refuse what is harmless. homebound is tested on [2,716 everyday commands](tests/everyday.txt) that it has to allow. 0.2.0 refused 191 of the first 1,801, and 0.3.2 refused 33 of the 802 that came later.
 
