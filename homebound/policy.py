@@ -42,10 +42,11 @@ class Policy:
         self.loose = False  # set while a script that stands on the disk is read: see Shell.loosely
         self.risky = False  # may what was allowed lose work inside the project?
         self.guarded = []
-        for text in GUARDED + list(settings["guard"]) + [undo.store_folder(environment)]:
+        for text in GUARDED + list(settings["guard"]):
             for place in (self.project + tuple(p for p in text.split("/") if p), self.locate(self.full(text))):
                 if place not in self.guarded:
                     self.guarded.append(place)
+        self.guarded.append(self.locate(undo.store_folder(environment)))  # the copies that undo needs
 
     def full(self, text):
         return os.path.join(show(self.project), os.path.expanduser(text))

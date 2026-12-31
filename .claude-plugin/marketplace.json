@@ -3,12 +3,12 @@
   "owner": {
     "name": "Navjot Singh"
   },
-  "description": "Keeps Claude inside your project folder.",
+  "description": "Undo for AI agents, and a guard that keeps them in your project folder.",
   "plugins": [
     {
       "name": "homebound",
       "source": "./",
-      "description": "Keeps Claude inside your project folder. The rule that decides is machine-checked."
+      "description": "Undo for AI agents: puts back whatever Claude did to your project, and keeps it out of the rest of your computer."
     },
     {
       "name": "said-ok",

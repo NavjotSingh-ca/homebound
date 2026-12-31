@@ -182,7 +182,7 @@ class UndoTest(unittest.TestCase):
         self.undo()
         self.assertTrue(os.path.exists(self.app + "/src/big.bin"))
         with open(self.app + "/data/huge", "wb") as file:
-            file.truncate(2 * 2**30)
+            file.truncate(11 * 2**30)
         self.assertIn("too large", self.ask("rm -rf data"))
         self.assertIsNone(self.ask("ls data"))
         self.write("node_modules/x", "x")
@@ -255,6 +255,38 @@ class UndoTest(unittest.TestCase):
         self.undo()
         self.assertEqual(look(self.app), before)
         self.assertIn("keep", self.sh("git branch", self.app + "/inner").stdout)
+
+    def test_worktrees_of_agents(self):
+        self.write(".gitignore", ".claude/worktrees\n")
+        self.sh("for i in 1 2 3; do git worktree add -q -b agent-$i .claude/worktrees/agent-$i; done")
+        for command in ("rm -rf .claude/worktrees", "for t in .claude/worktrees/*; do git worktree remove --force $t; done"):
+            with self.subTest(command=command):
+                for number in "123":
+                    self.write(".claude/worktrees/agent-%s/work.py" % number, "work")
+                before = look(self.app)
+                self.act(command)
+                self.assertNotEqual(look(self.app), before)
+                # Another agent commits in the meantime. Its branch must not go back.
+                self.sh("git checkout -q side; echo $RANDOM > z; git add z; git commit -qm z; git checkout -q -; git clean -fq")
+                commit = self.sh("git rev-parse side").stdout
+                self.undo()
+                self.assertEqual(look(self.app), before)
+                self.assertEqual(self.sh("git rev-parse side").stdout, commit)
+                self.assertEqual(self.sh("git status --porcelain", self.app + "/.claude/worktrees/agent-2").stdout, "?? work.py\n")
+                self.assertNotIn("prunable", self.sh("git worktree list").stdout)
+
+    def test_scripts_that_are_there_already(self):
+        out = self.base + "/out"
+        for name, text, refused in (
+                ("a.sh", "rm -rf %s" % out, True), ("b.sh", "echo x > /etc/x; cd src\nif [ $1 ]; then rm -rf ~/x; fi", True),
+                ("c.sh", "D=$1; rm -rf $D/x $UNKNOWN; cp a.txt /usr/local/bin/; rm -rf src", False),
+                ("d.sh", "f() { T=$(mktemp -d); trap 'rm -rf \"$T\"' EXIT; }; f; T=$HOME", True),
+                ("e.sh", "T=$(mktemp -d); trap 'rm -rf \"$T\"' EXIT", False), ("f.sh", "if then (", False),
+                ("g.py", "import shutil\nshutil.rmtree('%s')" % out, True), ("h.py", "open('/etc/x', 'w')", False)):
+            self.write(name, text, 0o755)
+            for command in ("%s %s" % ("python3" if name.endswith("py") else "bash", name), "cd src && bash ../" + name)[: 1 + name.endswith("sh")]:
+                with self.subTest(name=name, command=command):
+                    self.assertEqual("The script" in (self.ask(command) or ""), refused, self.ask(command))
 
     def test_attributes_and_settings_of_git_change_nothing(self):
         self.write(".gitattributes", "* text=auto eol=crlf\n*.bin filter=lfs diff=lfs merge=lfs -text\n*.id ident\n")

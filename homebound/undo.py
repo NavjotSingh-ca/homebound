@@ -28,7 +28,8 @@ import time
 BIG = 50 * 2**20  # a larger file is only kept if a command is about to delete it
 SMALL = (500, 20 * 2**20)  # files and bytes: an ignored folder up to this size is kept
 MOST = (200000, 5 * 2**30)  # a project with more than this has no undo
-ASIDE = (50000, 2**30)  # what one command may delete that is not in the copy already
+ASIDE = (200000, 10 * 2**30)  # what one command may delete that is not in the copy already. It gets a second name, not a copy
+COPIED = 2**30  # the same for files that a command writes over, which have to be copied
 KEEP = (30 * 86400, 1000)  # seconds and actions
 WAIT = 8  # seconds for one question to git
 # Folders that programs make. If .gitignore names them, they are not kept.
@@ -40,6 +41,7 @@ MADE_FILES = re.compile(r"\.(?:pyc|pyo|o|class|log|tmp|swp)$|^\.DS_Store$")
 ALWAYS = "node_modules/\n__pycache__/\n*.pyc\n.venv/\n.DS_Store\n"  # also for a project without a .gitignore
 TAKES = ("delete", "move", "perhaps")  # these leave the content of a file alone, so that a second name keeps it
 CHANGES = ("destroy", "empty", "replace", "write to", "edit")
+REPOSITORIES = 100  # inside a project, such as worktrees of agents
 IN_PROGRESS = ("MERGE_HEAD", "MERGE_MSG", "MERGE_MODE", "CHERRY_PICK_HEAD", "REVERT_HEAD", "SQUASH_MSG")
 
 
@@ -239,11 +241,10 @@ class Undo:
                 nested.add(name.rstrip("/"))
             else:
                 names.append(name)
-        for name in sorted(nested)[:100]:
-            names += self.files_of(name)
         special = set()  # such as .env: of these the mode matters most
         for name in split(ignored):
-            special.update(self.ignored(name))
+            special.update(self.ignored(name, nested))
+        names += self.files_of(sorted(nested)[:REPOSITORIES])
         names += sorted(special)
         # One list for all: what is gone is taken out, what is too large is left out.
         paths, folders, count, total = [], [], 0, 0
@@ -297,12 +298,23 @@ class Undo:
                 if self.git(*words, data=os.fsencode(path) + b"\0", check=False) is None:
                     self.uncovered.append((path, 0))
 
-    def files_of(self, repository):
-        """The files of a repository inside the project, as its own .gitignore has it."""
-        said = self.theirs(repository, "ls-files", "-z", "-c", "-o", "--exclude-standard", check=False)
-        return [repository + "/" + name for name in split(said or b"") if not name.endswith("/")]
+    def files_of(self, repositories):
+        """The files of the repositories inside the project, as their own .gitignore has it."""
+        found, asked = [], []
+        for name in repositories:
+            at = os.path.join(self.project, name)
+            asked.append((name, self.start("--git-dir=" + at + "/.git", "--work-tree=" + at, "-c", "core.fsmonitor=false", "ls-files", "-z",
+                                           "-c", "-o", "--exclude-standard")))
+        try:
+            for name, process in asked:
+                found += [name + "/" + one for one in split(self.end(process, check=False) or b"") if not one.endswith("/")]
+        finally:
+            for _, process in asked:
+                if process.returncode is None:
+                    process.kill()
+        return found
 
-    def ignored(self, name):
+    def ignored(self, name, nested):
         """What to keep of an ignored file or folder."""
         full = os.path.join(self.project, name)
         last = name.rstrip("/").rsplit("/", 1)[-1]
@@ -312,7 +324,11 @@ class Undo:
         found, size = [], 0
         if name.endswith("/"):
             for at, folders, files in os.walk(full):
-                folders[:] = [one for one in folders if one not in MADE and one != ".git"]
+                if ".git" in folders or ".git" in files:
+                    nested.add(os.path.relpath(at, self.project))
+                    folders[:] = []
+                    continue
+                folders[:] = [one for one in folders if one not in MADE]
                 for one in files:
                     path = os.path.join(at, one)
                     found.append(os.path.relpath(path, self.project))
@@ -330,7 +346,7 @@ class Undo:
     def repositories(self):
         """The repositories in the project: "" is the project itself."""
         inside = [name for name in read_json(self.at + "/nested.json", []) if os.path.lexists(os.path.join(self.project, name, ".git"))]
-        return ([""] if os.path.lexists(self.project + "/.git") else []) + inside[:10]
+        return ([""] if os.path.lexists(self.project + "/.git") else []) + inside[:REPOSITORIES]
 
     def git_folder(self, repository):
         """The .git folder. In a linked worktree, .git is a file that names it."""
@@ -358,7 +374,8 @@ class Undo:
 
     def state(self):
         """What the project's repositories know, saved under the name that this returns."""
-        found = {}
+        found, refs_of, staged_of = {}, {}, read_json(self.at + "/staged.json", {})
+        fresh = {}
         for repository in self.repositories():
             at, common = self.git_folder(repository), self.common(repository)
             if at is None:
@@ -371,20 +388,33 @@ class Undo:
                 self.note(one["files"], name, at)
             if not one["own"]:  # in a linked worktree, .git is a small file
                 self.note(one["files"], ".git", os.path.join(self.project, repository))
+                for name in ("commondir", "gitdir", "locked"):
+                    self.note(one["files"], name, at)
             one["rebase"] = [name for name in ("rebase-merge", "rebase-apply") if os.path.isdir(os.path.join(at, name))]
-            refs = self.theirs(repository, "for-each-ref", "--format=%(objectname) %(refname)", "refs/heads", "refs/tags", "refs/stash",
-                               check=False)
-            one["refs"] = dict(reversed(line.split(" ", 1)) for line in os.fsdecode(refs or b"").splitlines())
-            head = self.theirs(repository, "rev-parse", "--verify", "-q", "HEAD", check=False)
-            one["at"] = head.decode().strip() if head else None
+            if common not in refs_of:  # worktrees share them
+                refs_of[common] = self.refs(repository)
+                self.link_history(repository, common)
+            one["refs"] = refs_of[common]
+            text = base64.b64decode(one["files"].get("HEAD", ["", 0])[0]).decode("utf-8", "replace").strip()
+            one["at"] = one["refs"].get(text[5:].strip()) if text.startswith("ref: ") else text or None
+            head, mark = one["at"], None
+            with contextlib.suppress(OSError):
+                info = os.stat(at + "/index")
+                mark = [head, info.st_mtime_ns, info.st_size, info.st_ino]
+            if mark and staged_of.get(at, [None])[0] == mark and time.time_ns() - mark[1] > 2 * 10**9:
+                one.update(staged_of[at][1])
+                fresh[at], found[repository] = staged_of[at], one
+                continue
             staged = self.theirs(repository, "diff-index", "--cached", "--raw", "-z", "--no-renames", "--abbrev=64", "HEAD",
                                  check=False) if head else None
             if staged is None:
                 staged = self.theirs(repository, "ls-files", "-s", "-z", check=False) or b""
                 one["all"] = True
             one["staged"] = base64.b64encode(staged).decode()
-            self.link_history(repository, common)
+            fresh[at] = [mark, {key: one[key] for key in ("staged", "all") if key in one}]
             found[repository] = one
+        if fresh != staged_of:
+            write_json(self.at + "/staged.json", fresh)
         data = json.dumps(found, sort_keys=True).encode("utf-8", "surrogateescape")
         return self.keep_state(data)
 
@@ -393,6 +423,11 @@ class Undo:
         if not os.path.exists(self.at + "/states/" + name):
             write_file(self.at + "/states/" + name, data)
         return name
+
+    def refs(self, repository):
+        """Its branches, tags and stash: name -> commit."""
+        said = self.theirs(repository, "for-each-ref", "--format=%(objectname) %(refname)", "refs/heads", "refs/tags", "refs/stash", check=False)
+        return dict(reversed(line.split(" ", 1)) for line in os.fsdecode(said or b"").splitlines())
 
     @staticmethod
     def note(files, name, folder):
@@ -403,6 +438,9 @@ class Undo:
                     files[name] = [base64.b64encode(file.read()).decode(), stat.S_IMODE(os.stat(path).st_mode)]
 
     def history(self, repository):
+        """Where the history of a repository stands. Worktrees of the project share the one of the project."""
+        if repository and self.common(repository) in (self.common(""), None):
+            repository = ""
         return os.path.join(self.at, "history", hashlib.sha256(os.fsencode(repository)).hexdigest()[:12] if repository else "main")
 
     def link_history(self, repository, common):
@@ -490,7 +528,7 @@ class Undo:
                     continue
                 files = pairs(full, to)
                 size = sum(os.lstat(source).st_size for source, _ in files)
-                if count + len(files) > ASIDE[0] or total + size > ASIDE[1]:
+                if count + len(files) > ASIDE[0] or total + size > (ASIDE[1] if verb in TAKES else COPIED):
                     if verb in ("delete", "destroy", "empty"):
                         shutil.rmtree(os.path.join(self.at, "aside", str(number)), ignore_errors=True)
                         raise TooLarge("%s (%s)" % (full, size_text(size)))
@@ -783,12 +821,14 @@ class Undo:
                     if not os.path.lexists(path):
                         write_file(path, base64.b64decode(was["files"][".git"][0]), 0o644)
                     if self.git_folder(name) is None:
+                        self.rebuild_worktree(path, was)
+                    if self.git_folder(name) is None:
                         report["kept"].append((os.path.join(name, ".git"), "the repository that it belongs to is gone"))
                 continue
             if self.git_folder(name) is None:
                 continue
             where = "" if not name else " in " + name
-            entry = new.get(name) or {"refs": {}, "files": {}, "at": None, "staged": None, "rebase": []}
+            entry = new.get(name) or {"refs": self.refs(name), "files": {}, "at": None, "staged": None, "rebase": []}
             rebuilt = name not in new
             for commit in [code for ref, code in was["refs"].items() if entry["refs"].get(ref) != code] + [was["at"]] * bool(was["at"]):
                 if self.theirs(name, "cat-file", "-e", commit, check=False) is None:
@@ -846,6 +886,16 @@ class Undo:
             self.theirs(name, "update-index", "-z", "--index-info", data=b"".join(line + b"\0" for line in lines), check=False)
         self.theirs(name, "update-index", "-q", "--refresh", check=False)
 
+    def rebuild_worktree(self, path, was):
+        """`git worktree remove` also deletes what the main repository knows about the worktree."""
+        with open(path, encoding="utf-8") as file:
+            at = os.path.normpath(os.path.join(os.path.dirname(path), file.read().partition("gitdir: ")[2].strip()))
+        if os.path.basename(os.path.dirname(at)) == "worktrees" and os.path.isdir(os.path.dirname(os.path.dirname(at))):
+            os.makedirs(at, exist_ok=True)
+            for one in ("commondir", "gitdir", "HEAD", "locked"):
+                if one in was["files"]:
+                    write_file(os.path.join(at, one), base64.b64decode(was["files"][one][0]), 0o644)
+
     def rebuild(self, name, was, report):
         """The whole .git is gone: makes it again from the history in the store."""
         at = os.path.join(self.project, name) if name else self.project
@@ -884,6 +934,12 @@ class Undo:
                     shutil.rmtree(os.path.join(self.at, "aside", str(step["id"])), ignore_errors=True)
             if len(keep) != len(steps):
                 self.write_log(keep)
+            room = ASIDE[1]  # deleted files take up space as long as their second name stands here
+            for step in reversed(keep):
+                folder = os.path.join(self.at, "aside", str(step["id"]))
+                room -= sum(os.lstat(one).st_size for one, _ in pairs(folder, "")) if os.path.isdir(folder) else 0
+                if room < 0:
+                    shutil.rmtree(folder, ignore_errors=True)
             used = {one[key] for one in keep for key in ("state", "modes")}
             for name in listed(self.at + "/states"):
                 if name not in used:

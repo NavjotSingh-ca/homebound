@@ -198,6 +198,9 @@ class Programs:
             self.git_guarded(what, rest, state, here)
         for spot in others or [here]:
             self.git_in(spot, state, what)
+            if what == "clean" and any(re.fullmatch(r"-[a-zA-Z]*[xX][a-zA-Z]*", text or "") for text in texts):
+                for place in self.spots(spot or Field("."), state) if not isinstance(spot, Mystery) else ():
+                    self.policy.note(place, "perhaps")  # it deletes ignored folders, which a copy may leave out
             if self.policy.keep_unsaved and what in LOSES:
                 self.git_keeps(spot, state, what, rest)
 

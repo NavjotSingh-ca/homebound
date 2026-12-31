@@ -66,6 +66,9 @@ class State:
                 tuple(sorted(self.functions)))
 
 
+HOPEFUL = [False]  # set while a script on the disk is read: then what a variable may hold counts, though it may hold more
+
+
 def join(*states):
     """What is known if any of these may be the case. None stands for a point that is never reached."""
     states = [state for state in states if state is not None]
@@ -83,7 +86,7 @@ def join(*states):
         values = {}
         for name in set(first.values) | set(other.values):
             mine, theirs = first.values.get(name), other.values.get(name)
-            both = None if None in (mine, theirs) else mine | theirs
+            both = (mine or theirs if HOPEFUL[0] else None) if None in (mine, theirs) else mine | theirs
             values[name] = both if both is None or len(both) <= MOST else None
         first.values = Known(values)
         first.functions.update(other.functions)
@@ -850,7 +853,7 @@ class Shell(Programs, Tools, Values):
         All else that homebound does not know or does not like is let through here: a project's own scripts often write to
         other folders on purpose, and what they need may only be set when they run.
         """
-        self.policy.loose, self.until = True, time.monotonic() + 2
+        self.policy.loose, HOPEFUL[0], self.until = True, True, time.monotonic() + 2
         try:
             run()
         except Refuse as reason:
@@ -859,7 +862,7 @@ class Shell(Programs, Tools, Values):
         except (Enough, RecursionError, CannotRead):
             pass
         finally:
-            self.policy.loose = False
+            self.policy.loose, HOPEFUL[0] = False, False
 
     run_sh = run_zsh = run_dash = run_ksh = run_ash = run_fish = run_csh = run_tcsh = run_bash
 
