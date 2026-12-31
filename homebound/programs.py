@@ -4,6 +4,7 @@ effects.py follows the shell and the basic file commands. This file knows only w
 the files that they change. What a program does beyond its arguments, homebound does not know.
 """
 
+import os
 import re
 
 from . import core, unsaved
@@ -52,6 +53,10 @@ def git_at(target, here):
     if isinstance(here, Mystery):
         return Mystery(here.source + "/" + target.text)
     return in_folder(here, target)
+
+
+def folded_place(place):
+    return tuple(map(core.fold, place))
 
 
 class Programs:
@@ -180,6 +185,8 @@ class Programs:
                 self.change(git_at(target, here), state, core.FOLLOW, "write to")
             here = git_at(rest[0], here) if rest else here
             self.gits.update(place + (".git",) for place in self.spots(here or Field("."), state) if state.folders)
+        if what in ("rm", "mv", "checkout", "restore") and "--cached" not in texts:
+            self.git_guarded(what, rest, state, here)
         for spot in others or [here]:
             self.git_in(spot, state, what)
             if self.policy.keep_unsaved and what in LOSES:
@@ -201,6 +208,22 @@ class Programs:
         for one in self.now(here, state):
             for place in self.spots(one, state):
                 self.policy.ask_within(place, "run `git %s` in" % what)
+
+    def git_guarded(self, what, args, state, here):
+        """`git rm .homebound.json` is no better than `rm .homebound.json`."""
+        for target in options(args, "-s", "--source", "-b", "-B", "--orphan")[1]:
+            if isinstance(target, Mystery) or state.folders is None and not target.text.startswith("/"):
+                continue
+            if target.without is not None:
+                continue  # a list, as in `git rm $(git ls-files --deleted)`: it could name any file, and rarely this one
+            for one in self.now(git_at(target, here), state):
+                for place in self.spots(one, state, core.STAY):
+                    inside = [guarded for guarded in self.policy.guarded if (
+                        core.under(folded_place(guarded), folded_place(place)) or what in ("rm", "mv")
+                        and core.under(folded_place(place), folded_place(guarded)) and ".git" not in guarded)]
+                    for guarded in inside:
+                        if os.path.lexists("/" + "/".join(guarded)):
+                            self.policy.ask(guarded, {"rm": "delete", "mv": "move"}.get(what, "change"))
 
     def git_keeps(self, here, state, what, args):
         """Raises Refuse if git would throw away work that is neither committed nor stashed."""
