@@ -1,4 +1,4 @@
-"""The command line, and the hook that Claude Code calls before each tool call."""
+"""The command line, and the hook that an agent calls before each tool call."""
 
 import argparse
 import json
@@ -6,7 +6,7 @@ import os
 import signal
 import sys
 
-from . import __version__, core
+from . import __version__, agents, core
 from .effects import Refuse, Shell, show
 from .policy import Policy
 
@@ -63,16 +63,29 @@ def judge(event, environment):
     return None
 
 
+def judge_for(agent, event, environment):
+    """As `judge`, for a call in the form of another agent."""
+    try:
+        calls, project = agents.event_of(agent, event, environment)
+    except agents.Unreadable as error:
+        return "homebound cannot read this call from %s (%s), so the answer is no." % (agents.FULL[agent], error)
+    if agent != "claude":
+        environment = {name: value for name, value in environment.items() if name != "CLAUDE_PROJECT_DIR"}
+        if project:
+            environment["CLAUDE_PROJECT_DIR"] = project
+    return next((reason for reason in (judge(call, environment) for call in calls) if reason), None)
+
+
 def too_long(*_):
     raise TooLong
 
 
-def hook():
+def hook(agent="claude"):
     if hasattr(signal, "setitimer"):
         signal.signal(signal.SIGALRM, too_long)
         signal.setitimer(signal.ITIMER_REAL, PATIENCE)
     try:
-        reason = judge(json.load(sys.stdin), os.environ)
+        reason = judge_for(agent, json.load(sys.stdin), dict(os.environ))
         if hasattr(signal, "setitimer"):
             signal.setitimer(signal.ITIMER_REAL, 0)
     except TooLong:
@@ -80,9 +93,56 @@ def hook():
     except Exception as error:  # a fault of homebound's own must not open the gate
         reason = "homebound failed while checking this call (%s: %s), so the answer is no." % (
             type(error).__name__, error)
-    if reason:
-        json.dump({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                                          "permissionDecisionReason": reason}}, sys.stdout)
+    said = agents.answer(agent, reason)
+    if said:
+        json.dump(said, sys.stdout)
+    return 0
+
+
+def doctor(project, folder):
+    """Shows what holds here, and tries the rule on two commands. Returns 0 if all is well."""
+    policy = Policy(project or project_of(folder))
+    home = show(policy.project)
+    print("homebound %s" % __version__)
+    print("Project folder:   %s" % home)
+    if not os.path.lexists(home + "/.git"):
+        print("                  It holds no .git, so there is no way back from a mistake inside it.")
+    print("May change too:   %s" % ", ".join(show(place) for place in policy.folders[1:]))
+    guards = sorted({show(place) for place in policy.guarded if os.path.lexists(show(place))})
+    print("Guarded:          %s" % (", ".join(os.path.relpath(place, home) for place in guards) or "nothing that is there now"))
+    print("Unsaved work:     %s" % ("kept" if policy.keep_unsaved else
+                                    'not looked at. Put {"keep_unsaved": true} in .homebound.json to keep it.'))
+    states = {True: "on", False: "not set up", None: "its settings cannot be read"}
+    for agent in agents.AGENTS:
+        print("%-17s %s" % (agents.FULL[agent] + ":", states[agents.is_on(agent, os.environ)]))
+    good = True
+    for command, wanted in (("rm -rf /homebound-doctor", False), ("rm -rf homebound-doctor", True)):
+        try:
+            Shell(policy, home).check(command)
+            said = True
+        except Refuse:
+            said = False
+        good = good and said == wanted
+        print("%-17s %s: %s" % ("Test:", command, ("allowed" if said else "refused") + ("" if said == wanted else ", which is wrong")))
+    print("All is well." if good else "Something is wrong. Please open an issue.")
+    return 0 if good else 1
+
+
+def set_up(agent, remove):
+    program = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin", "homebound")
+    if not os.path.exists(program):
+        print("Run this from a copy of the repository: git clone https://github.com/NavjotSingh-ca/homebound")
+        return 1
+    try:
+        path = agents.set_up(agent, program, os.environ, remove)
+    except (OSError, ValueError) as error:
+        print("homebound cannot change %s (%s). Nothing was changed." % (agents.settings_file(agent, os.environ), error))
+        return 1
+    print("homebound is %s %s." % ("no longer in" if remove else "now in", path))
+    if not remove:
+        print("It runs %s, so leave that where it is." % program)
+        print("In Codex, open /hooks and trust it. Until you do, Codex goes on without it." if agent == "codex" else
+              "Restart %s to be sure that it reads this." % agents.FULL[agent])
     return 0
 
 
@@ -96,12 +156,23 @@ def main(arguments=None):
         one = commands.add_parser(name, help=about, description=about)
         one.add_argument(what)
         one.add_argument("--project", help="the project folder (default: the nearest one with .git)")
-    commands.add_parser("hook", help="Read a Claude Code tool call from standard input and answer it.")
+    about = "Show what holds in this project, and whether homebound works."
+    commands.add_parser("doctor", help=about, description=about).add_argument("--project", help="the project folder")
+    about = "Switch homebound on for another agent, in your own settings of it."
+    one = commands.add_parser("setup", help=about, description=about)
+    one.add_argument("agent", choices=[agent for agent in agents.AGENTS if agent != "claude"])
+    one.add_argument("--remove", action="store_true", help="switch it off again")
+    one = commands.add_parser("hook", help="Read a tool call from standard input and answer it.")
+    one.add_argument("--agent", choices=agents.AGENTS, default="claude")
     given = parser.parse_args(arguments)
     if given.action == "hook":
-        return hook()
+        return hook(given.agent)
+    if given.action == "setup":
+        return set_up(given.agent, given.remove)
     folder = os.getcwd()
     try:
+        if given.action == "doctor":
+            return doctor(given.project, folder)
         if given.action == "where":
             start = () if given.path.startswith("/") else Policy.locate(folder)
             print(show(core.resolve(core.MAX_LINKS, core.read_link, core.FOLLOW, start, core.pieces(given.path))))
