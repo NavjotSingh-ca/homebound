@@ -644,27 +644,31 @@ class Undo:
     def who(self, steps, now):
         """Who changed what since the first of these steps, as far as the moments after them are known.
 
-        Returns two pairs of sets, for paths and for repositories: what the agent changed, and what the user changed last.
+        Returns two pairs of sets, for paths and for repositories: what the agent changed, and what the user changed last. Then, for
+        each path that the user changed at all, the first step that has the user's last version in its copy.
         """
-        agent, user, git, user_git = set(), set(), set(), set()
+        agent, user, git, user_git, versions = set(), set(), set(), set(), {}
         if len(steps) > 300:
             return None
         for step, after in zip(steps, steps[1:] + [now]):
             tree, state = step.get("after", [after["tree"], after["state"]])
             paths = {path for _, path, _, _ in self.changes(step["tree"], tree)}
             agent, user = agent | paths, user - paths
-            user |= {path for _, path, _, _ in self.changes(tree, after["tree"])}
+            theirs = {path for _, path, _, _ in self.changes(tree, after["tree"])}
+            user |= theirs
+            versions.update(dict.fromkeys(theirs, after))
             repositories = self.repositories_changed(step["state"], state)
             git, user_git = git | repositories, user_git - repositories
             if state != after["state"]:
                 one, two = self.read_state(state), self.read_state(after["state"])
                 user_git |= {name for name in one if name in two and moved(one[name], two[name])}
-        return agent, user, git, user_git
+        return agent, user, git, user_git, versions
 
     def undo(self, number=None, only=(), just=False, everything=False):
         """Takes back an action and all after it. Returns (step, report).
 
-        What the user changed last stays as it is, unless `everything` or `only` asks for it.
+        What the user changed last stays as it is, unless `everything` or `only` asks for it. If the agent changed it again after
+        that, the user's version comes back, not the one from before the first action.
         """
         with self.locked(30):
             steps = self.log()
@@ -725,7 +729,8 @@ class Undo:
         report = {"files": [], "removed": [], "kept": [], "yours": [], "git": []}
         since = [one for one in steps if one["id"] >= step["id"]]
         known = None if only or just or everything else self.who(since, now)
-        agent, user, git, user_git = known or (set(), set(), None, set())
+        agent, user, git, user_git, versions = known or (set(), set(), None, set(), {})
+        versions = {path: one for path, one in versions.items() if path not in user}
         wanted = self.chooser(only)
         if just:  # only what this one action changed, and only where nobody changed it again since
             mine = {path: code for _, path, _, code in self.changes(step["tree"], later)}
@@ -737,12 +742,20 @@ class Undo:
             changes = self.changes(now["tree"], step["tree"])
         changes = [one for one in changes if wanted(one[1])]
         report["yours"] = [(path, path in agent) for _, path, _, _ in changes if path in user]
-        changes = [one for one in changes if one[1] not in user]
+        changes = [one for one in changes if one[1] not in user and one[1] not in versions]
+        modes = dict(self.read_state(step["modes"]))
+        for source in {one["id"]: one for one in versions.values()}.values():
+            own = {path for path, one in versions.items() if one["id"] == source["id"]}
+            changes += [one for one in self.changes(now["tree"], source["tree"]) if one[1] in own]
+            was = self.read_state(source["modes"])
+            for path in own:
+                modes.pop(path, None)
+                modes.update({path: was[path]} if path in was else {})
         if not only and not just:
             self.put_back_git(step, now, report, True, git, user_git)
-        self.write_files(changes, self.read_state(step["modes"]), report)
+        self.write_files(changes, modes, report)
         now_modes = self.read_state(now["modes"])
-        self.put_back_modes(self.read_state(step["modes"]), now_modes, {one[1] for one in changes} | user,
+        self.put_back_modes(modes, now_modes, {one[1] for one in changes} | user,
                             wanted if not just else mine.get)
         self.put_back_aside(since[:1] if just else since, now, wanted, report)
         if not only and not just:
@@ -751,7 +764,7 @@ class Undo:
                 tree = self.files()
                 self.note_after(now["id"], tree, self.state())
                 left = self.changes(tree, step["tree"])
-                named = {path for path, _ in report["kept"] + report["yours"]}
+                named = {path for path, _ in report["kept"] + report["yours"]} | set(versions)
                 report["kept"] += [(path, "it changed at the same moment") for _, path, _, _ in left if path not in named]
         return report
 

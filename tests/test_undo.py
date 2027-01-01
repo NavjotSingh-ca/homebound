@@ -427,6 +427,31 @@ class UndoTest(unittest.TestCase):
         self.assertEqual(found["b.txt"][1], b"b")
         self.assertNotIn("mine.txt", found)
 
+    def test_your_own_work_that_the_agent_changed_later(self):
+        """An undo of several actions gives your last version back, also if the agent deleted or changed it in a later one."""
+        self.act_fully("echo agent > a.txt", "1")
+        self.write("mine.txt", "mine", 0o600)
+        self.write("edited.txt", "mine too")
+        self.write("a.txt", "mine, after the agent")
+        os.unlink(self.app + "/src/b.txt")
+        self.act_fully("rm mine.txt; echo agent > edited.txt; echo agent > a.txt; echo agent > src/b.txt; echo x > agent.txt", "2")
+        self.act_fully("echo again > edited.txt", "3")
+        last = look(self.app)
+        first = str(next(one["id"] for one in Undo(self.app, self.environment).log() if one["kind"] == "action"))
+        said = self.undo(first)
+        self.assertNotIn("NOT", said)
+        found = look(self.app)
+        self.assertEqual(found["mine.txt"], (0o600, b"mine"))
+        self.assertEqual((found["edited.txt"][1], found["a.txt"][1]), (b"mine too", b"mine, after the agent"))
+        self.assertNotIn("src/b.txt", found)
+        self.assertNotIn("agent.txt", found)
+        self.homebound("redo")
+        self.assertEqual(look(self.app), last)
+        self.undo(first, "--all")
+        found = look(self.app)
+        self.assertEqual((found["a.txt"][1], found["src/b.txt"][1]), (b"a\n", b"b\n"))
+        self.assertNotIn("mine.txt", found)
+
     def test_your_own_commits_stay(self):
         self.act_fully("echo agent > a.txt; git commit -qam agent; git branch -D side")
         self.write("mine.txt", "mine")
@@ -453,7 +478,7 @@ class UndoTest(unittest.TestCase):
             self.assertEqual(self.homebound("hook", "--after", data=text).returncode, 0)
 
     def test_random_with_your_edits(self):
-        """As the next test, but the user is at work too. What each of them did last to a file decides."""
+        """As the next test, but the user is at work too. The user's last version of a file stays or comes back."""
         chance = random.Random(SEED)
         names = ["a.txt", "src/b.txt", "new/x", "y", "q.env", "mine/1", "mine/2"]
         for turn in range(ROUNDS):
@@ -473,14 +498,14 @@ class UndoTest(unittest.TestCase):
             now, pick = look(self.app), chance.randrange(len(moments))
             steps = [one["id"] for one in Undo(self.app, self.environment).log() if one["kind"] == "action"]
             self.assertEqual(len(steps), len(moments))
-            last = {}
+            want = {path: one[1] for path, one in moments[pick][0].items()}
             for number in range(pick, len(moments)):
-                before, later = moments[number]
+                later = moments[number][1]
                 following = moments[number + 1][0] if number + 1 < len(moments) else now
-                for who, one, two in (("agent", before, later), ("user", later, following)):
-                    last.update({path: who for path in set(one) | set(two) if one.get(path, (0, 0))[1] != two.get(path, (0, 0))[1]})
-            want = {path: source[path][1] for path in set(now) | set(moments[pick][0])
-                    for source in [now if last.get(path) == "user" else moments[pick][0]] if path in source}
+                for path in set(later) | set(following):
+                    if later.get(path, (0, 0))[1] != following.get(path, (0, 0))[1]:
+                        want.pop(path, None)
+                        want.update({path: following[path][1]} if path in following else {})
             said = self.homebound("undo", str(steps[pick]))
             with self.subTest(turn=turn, seed=SEED):
                 self.assertNotIn("NOT", said.stdout + said.stderr)

@@ -1,6 +1,6 @@
 {
   "name": "homebound",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Undo for AI agents: puts back whatever Claude did to your project, and keeps it out of the rest of your computer.",
   "author": { "name": "Navjot Singh", "url": "https://github.com/NavjotSingh-ca" },
   "homepage": "https://github.com/NavjotSingh-ca/homebound",
