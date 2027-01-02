@@ -463,6 +463,20 @@ class UndoTest(unittest.TestCase):
         self.assertIn("side", self.sh("git branch").stdout)
         self.assertEqual(look(self.app)["a.txt"][1], b"a\n")
 
+    def test_your_own_commit_that_the_agent_threw_away(self):
+        self.act_fully("echo agent > a.txt", "1")
+        self.write("mine.txt", "mine")
+        self.sh("git add mine.txt; git commit -qm mine")
+        commit = self.sh("git rev-parse HEAD").stdout.strip()
+        self.act_fully("git reset -q --hard HEAD~1", "2")
+        first = str(next(one["id"] for one in Undo(self.app, self.environment).log() if one["kind"] == "action"))
+        said = self.homebound("undo", first).stdout
+        self.assertEqual(look(self.app)["mine.txt"][1], b"mine")
+        self.assertIn("git branch saved " + commit[:8], said)
+        self.sh("git branch saved " + commit)
+        self.homebound("redo")
+        self.assertNotIn("git branch saved", self.homebound("undo", first).stdout)
+
     def test_the_moment_after(self):
         """Only the call that was asked about last, and only if it is over."""
         self.act_fully("echo 1 > one", "x")

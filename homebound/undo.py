@@ -645,9 +645,10 @@ class Undo:
         """Who changed what since the first of these steps, as far as the moments after them are known.
 
         Returns two pairs of sets, for paths and for repositories: what the agent changed, and what the user changed last. Then, for
-        each path that the user changed at all, the first step that has the user's last version in its copy.
+        each path that the user changed at all, the first step that has the user's last version in its copy, and for each repository the
+        commit that the user was on last.
         """
-        agent, user, git, user_git, versions = set(), set(), set(), set(), {}
+        agent, user, git, user_git, versions, commits = set(), set(), set(), set(), {}, {}
         if len(steps) > 300:
             return None
         for step, after in zip(steps, steps[1:] + [now]):
@@ -661,8 +662,10 @@ class Undo:
             git, user_git = git | repositories, user_git - repositories
             if state != after["state"]:
                 one, two = self.read_state(state), self.read_state(after["state"])
-                user_git |= {name for name in one if name in two and moved(one[name], two[name])}
-        return agent, user, git, user_git, versions
+                theirs = {name for name in one if name in two and moved(one[name], two[name])}
+                user_git |= theirs
+                commits.update({name: two[name]["at"] for name in theirs})
+        return agent, user, git, user_git, versions, commits
 
     def undo(self, number=None, only=(), just=False, everything=False):
         """Takes back an action and all after it. Returns (step, report).
@@ -729,7 +732,7 @@ class Undo:
         report = {"files": [], "removed": [], "kept": [], "yours": [], "git": []}
         since = [one for one in steps if one["id"] >= step["id"]]
         known = None if only or just or everything else self.who(since, now)
-        agent, user, git, user_git, versions = known or (set(), set(), None, set(), {})
+        agent, user, git, user_git, versions, commits = known or (set(), set(), None, set(), {}, {})
         versions = {path: one for path, one in versions.items() if path not in user}
         wanted = self.chooser(only)
         if just:  # only what this one action changed, and only where nobody changed it again since
@@ -760,6 +763,10 @@ class Undo:
         self.put_back_aside(since[:1] if just else since, now, wanted, report)
         if not only and not just:
             self.put_back_git(step, now, report, False, git, user_git)
+            for name, commit in commits.items():
+                if commit and self.theirs(name, "for-each-ref", "--count=1", "--contains", commit, check=False) == b"":
+                    report["kept"].append(("your commit %s%s" % (commit[:8], " in " + name if name else ""),
+                                           "no branch has it any more. `git branch saved %s` brings it back" % commit[:8]))
             with contextlib.suppress(Failed):
                 tree = self.files()
                 self.note_after(now["id"], tree, self.state())

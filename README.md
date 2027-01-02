@@ -132,7 +132,7 @@ In Claude Code you can also type `/homebound:undo`, or tell Claude to undo it. Y
 
 Good to know:
 
-- **Your own edits and commits stay.** homebound notes how things stand right after each action, so it can tell your changes from the agent's. If you changed a file after the agent did, it stays as it is, and undo says so. If the agent changed or deleted it again after that, undo brings your version back. For a command that goes on in the background it cannot tell, and then all that changed until the next action counts as the agent's.
+- **Your own edits and commits stay.** homebound notes how things stand right after each action, so it can tell your changes from the agent's. If you changed a file after the agent did, it stays as it is, and undo says so. If the agent changed or deleted it again after that, undo brings your version back, and if it threw a commit of yours away, undo names that commit. For a command that goes on in the background it cannot tell, and then all that changed until the next action counts as the agent's.
 - **Not in the copy:** what `.gitignore` names and programs make again, such as `node_modules` and `dist`, ignored folders of more than 500 files or 20 MB, and files over 50 MB. If a command names one of these to delete it, homebound keeps it all the same, up to 10 GB, and otherwise says no. If a script deletes them, they are gone.
 - **The copies are private, not encrypted.** They stand in `~/.homebound`, which only you can read, and they hold your `.env`. They go after 30 days, or 1,000 actions.
 - **They are no backup.** They are on the same disk, and a program that deletes your home folder deletes them too.
